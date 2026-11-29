@@ -18,101 +18,101 @@ static struct
 #define GetRMWord(ModRM) \
 	((ModRM) >= 0xc0 ? m_regs.w[Mod_RM.RM.w[ModRM]] : ( (*GetEA[ModRM])(), i80286_check_permission(m_ea_seg, m_eo, I80286_WORD, I80286_READ), ReadWord( m_ea ) ))
 
-#define PutbackRMWord(ModRM,val)                                                                        \
-{                                                                                                       \
-	if (ModRM >= 0xc0) m_regs.w[Mod_RM.RM.w[ModRM]]=val;                                        \
-	else                                                                                                \
-	{                                                                                                   \
+#define PutbackRMWord(ModRM,val)                                              \
+{                                                                             \
+	if (ModRM >= 0xc0) m_regs.w[Mod_RM.RM.w[ModRM]]=val;                      \
+	else                                                                      \
+	{                                                                         \
 		i80286_check_permission(m_ea_seg, m_eo, I80286_WORD, I80286_WRITE);   \
-		WriteWord(m_ea,val);                                                                    \
-	}                                                                                                   \
+		WriteWord(m_ea,val);                                                  \
+	}                                                                         \
 }
 
-#define GetnextRMWord                                                                                                                   \
-	(                                                                                                                                   \
-	i80286_check_permission(m_ea_seg, m_ea + 2 - m_base[m_ea_seg], I80286_WORD, I80286_READ), \
-	ReadWord(m_ea+2)                                                                                                            \
+#define GetnextRMWord                                                               \
+	(                                                                               \
+	i80286_check_permission(m_ea_seg, (UINT16)(m_eo+2), I80286_WORD, I80286_READ),  \
+	ReadWord(m_ea-m_eo+(UINT16)(m_eo+2))                                            \
 	)
 
-#define GetRMWordOffset(offs)                                                                                       \
-		(                                                                                                           \
+#define GetRMWordOffset(offs)                                                             \
+		(                                                                                 \
 		i80286_check_permission(m_ea_seg, (UINT16)(m_eo+offs), I80286_WORD, I80286_READ), \
-		ReadWord(m_ea-m_eo+(UINT16)(m_eo+offs))                                             \
+		ReadWord(m_ea-m_eo+(UINT16)(m_eo+offs))                                           \
 		)
 
-#define GetRMByteOffset(offs)                                                                                       \
-		(                                                                                                           \
+#define GetRMByteOffset(offs)                                                             \
+		(                                                                                 \
 		i80286_check_permission(m_ea_seg, (UINT16)(m_eo+offs), I80286_BYTE, I80286_READ), \
-		ReadByte(m_ea-m_eo+(UINT16)(m_eo+offs))                                             \
+		ReadByte(m_ea-m_eo+(UINT16)(m_eo+offs))                                           \
 		)
 
-#define PutRMWord(ModRM,val)                                                                            \
-{                                                                                                       \
-	if (ModRM >= 0xc0)                                                                                  \
-		m_regs.w[Mod_RM.RM.w[ModRM]]=val;                                                       \
-	else {                                                                                              \
-		(*GetEA[ModRM])();                                                                      \
+#define PutRMWord(ModRM,val)                                                  \
+{                                                                             \
+	if (ModRM >= 0xc0)                                                        \
+		m_regs.w[Mod_RM.RM.w[ModRM]]=val;                                     \
+	else {                                                                    \
+		(*GetEA[ModRM])();                                                    \
 		i80286_check_permission(m_ea_seg, m_eo, I80286_WORD, I80286_WRITE);   \
-		WriteWord( m_ea ,val);                                                                  \
-	}                                                                                                   \
+		WriteWord( m_ea ,val);                                                \
+	}                                                                         \
 }
 
-#define PutRMWordOffset(offs, val)                                                                                      \
+#define PutRMWordOffset(offs, val)                                                            \
 		i80286_check_permission(m_ea_seg, (UINT16)(m_eo+offs), I80286_WORD, I80286_WRITE);    \
 		WriteWord( m_ea-m_eo+(UINT16)(m_eo+offs), val)
 
-#define PutRMByteOffset(offs, val)                                                                                      \
+#define PutRMByteOffset(offs, val)                                                            \
 		i80286_check_permission(m_ea_seg, (UINT16)(m_eo+offs), I80286_BYTE, I80286_WRITE);    \
 		WriteByte( m_ea-m_eo+(UINT16)(m_eo+offs), val)
 
-#define PutImmRMWord(ModRM)                                                                             \
-{                                                                                                       \
-	WORD val;                                                                                           \
-	if (ModRM >= 0xc0)                                                                                  \
-		FETCHWORD(m_regs.w[Mod_RM.RM.w[ModRM]])                                                 \
-	else {                                                                                              \
-		(*GetEA[ModRM])();                                                                      \
+#define PutImmRMWord(ModRM)                                                   \
+{                                                                             \
+	WORD val;                                                                 \
+	if (ModRM >= 0xc0)                                                        \
+		FETCHWORD(m_regs.w[Mod_RM.RM.w[ModRM]])                               \
+	else {                                                                    \
+		(*GetEA[ModRM])();                                                    \
 		i80286_check_permission(m_ea_seg, m_eo, I80286_WORD, I80286_WRITE);   \
-		FETCHWORD(val)                                                                                  \
-		WriteWord( m_ea , val);                                                                 \
-	}                                                                                                   \
+		FETCHWORD(val)                                                        \
+		WriteWord( m_ea , val);                                               \
+	}                                                                         \
 }
 
 #define GetRMByte(ModRM) \
 	((ModRM) >= 0xc0 ? m_regs.b[Mod_RM.RM.b[ModRM]] : ( (*GetEA[ModRM])(), i80286_check_permission(m_ea_seg, m_eo, I80286_BYTE, I80286_READ), ReadByte( m_ea )) )
 
-#define PutRMByte(ModRM,val)                                                                            \
-{                                                                                                       \
-	if (ModRM >= 0xc0)                                                                                  \
-		m_regs.b[Mod_RM.RM.b[ModRM]]=val;                                                       \
-	else                                                                                                \
-	{                                                                                                   \
-		(*GetEA[ModRM])();                                                                      \
+#define PutRMByte(ModRM,val)                                                  \
+{                                                                             \
+	if (ModRM >= 0xc0)                                                        \
+		m_regs.b[Mod_RM.RM.b[ModRM]]=val;                                     \
+	else                                                                      \
+	{                                                                         \
+		(*GetEA[ModRM])();                                                    \
 		i80286_check_permission(m_ea_seg, m_eo, I80286_BYTE, I80286_WRITE);   \
-		WriteByte( m_ea,val);                                                                   \
-	}                                                                                                   \
+		WriteByte( m_ea,val);                                                 \
+	}                                                                         \
 }
 
-#define PutImmRMByte(ModRM)                                                                             \
-{                                                                                                       \
-	if (ModRM >= 0xc0)                                                                                  \
-		m_regs.b[Mod_RM.RM.b[ModRM]]=FETCH;                                                     \
-	else {                                                                                              \
-		(*GetEA[ModRM])();                                                                      \
+#define PutImmRMByte(ModRM)                                                   \
+{                                                                             \
+	if (ModRM >= 0xc0)                                                        \
+		m_regs.b[Mod_RM.RM.b[ModRM]]=FETCH;                                   \
+	else {                                                                    \
+		(*GetEA[ModRM])();                                                    \
 		i80286_check_permission(m_ea_seg, m_eo, I80286_BYTE, I80286_WRITE);   \
-		WriteByte( m_ea , FETCH );                                                              \
-	}                                                                                                   \
+		WriteByte( m_ea , FETCH );                                            \
+	}                                                                         \
 }
 
-#define PutbackRMByte(ModRM,val)                                                                        \
-{                                                                                                       \
-	if (ModRM >= 0xc0)                                                                                  \
-		m_regs.b[Mod_RM.RM.b[ModRM]]=val;                                                       \
-	else                                                                                                \
-	{                                                                                                   \
+#define PutbackRMByte(ModRM,val)                                              \
+{                                                                             \
+	if (ModRM >= 0xc0)                                                        \
+		m_regs.b[Mod_RM.RM.b[ModRM]]=val;                                     \
+	else                                                                      \
+	{                                                                         \
 		i80286_check_permission(m_ea_seg, m_eo, I80286_BYTE, I80286_WRITE);   \
-		WriteByte(m_ea,val);                                                                    \
-	}                                                                                                   \
+		WriteByte(m_ea,val);                                                  \
+	}                                                                         \
 }
 
 #define DEF_br8(dst,src)                    \
