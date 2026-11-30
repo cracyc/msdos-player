@@ -1,5 +1,5 @@
 MS-DOS Player for Win32-x64 console
-								10/17/2026
+								11/29/2026
 
 ----- What's This
 
@@ -105,7 +105,8 @@ If you want to change the version number, please specify the option '-vX.XX'.
 	> msdos -v3.30 command.com
 
 If '-vX.XX' option is missing and you start COMMAND.COM, MS-DOS Player tries
-to get DOS version from COMMAND.COM of MS-DOS, PC-DOS, or Windows 95/98/Me.
+to get DOS version from COMMAND.COM of MS-DOS, PC-DOS, Windows 95/98/Me, or
+Windows NT4/2000/XP.
 
 NOTE: Windows version 4.10 is same as Windows 98.
 NOTE: DOS version 5.00 and true DOS version 5.50 are same as NTVDM.
@@ -136,7 +137,8 @@ In this time, MS-DOS Player sets/gets RTS and CTS pins of the host's COM port.
 Otherwise, virtual RTS pin is internally connected to virtual CTS pin, and
 RTS pin of the host's COM port is always active.
 
-NOTE: The maximum baud rate is limited to 9600bps.
+The maximum baud rate is usually limited to 9600 in standard Serial I/O BIOS.
+FOSSIL driver Rev.5 is internally supported and 38400 baud can be selected.
 
 To enable a virtual ESC/P printer, please specify the option '-pe'.
 The virtual ESC/P printer will create an image of print content and the image
@@ -196,10 +198,13 @@ in written field.
 	> msdos -e COMMAND.COM /E:1024
 
 The environment variable COMSPEC is not copied from the host Windows, and its
-value on the virtual table is always "C:\COMMAND.COM".
+value on the virtual table is usually "C:\COMMAND.COM", or if true DOS version
+is 5.50, its value is "C:\WINNT\SYSTEM32\COMMAND.COM".
 
-If a program tries to open the "C:\COMMAND.COM" file, the file is redirected
-to the path in the environment variable MSDOS_COMSPEC on the host Windows.
+If a program tries to open "C:\COMMAND.COM" or "C:\WINNT\SYSTEM32\COMMAND.COM",
+the file is redirected to the first-started COMMAND.COM file.
+If first-started program is not COMMAND.COM, redirected to the path specified
+in the environment variable MSDOS_COMSPEC on the host Windows.
 If MSDOS_COMSPEC is not defined, it is redirected to the COMMAND.COM file that
 does exist:
 
@@ -408,20 +413,26 @@ The extracted command file will be removed when the execution is finished.
 
 ----- Binaries
 
-This archive contains 12 executable binaries:
+This archive contains multiple executable binaries:
 
 	i86_x86 	Emulates 8086 and supports both 32bit/64bit Windows
 	i86_x64 	Emulates 8086 and supports only 64bit Windows
+	i86_vc6 	Emulates 8086 and supports Windows NT 3.1-4
 	i286_x86	Emulates 80286 and supports both 32bit/64bit Windows
 	i286_x64	Emulates 80286 and supports only 64bit Windows
+	i286_vc6	Emulates 80286 and supports Windows NT 3.1-4
 	i386_x86	Emulates 80386 and supports both 32bit/64bit Windows
 	i386_x64	Emulates 80386 and supports only 64bit Windows
+	i386_vc6	Emulates 80386 and supports Windows NT 3.1-4
 	i486_x86	Emulates 80486 and supports both 32bit/64bit Windows
 	i486_x64	Emulates 80486 and supports only 64bit Window
+	i486_vc6	Emulates 80486 and supports Windows NT 3.1-4
 	pentium4_x86	Emulates Pentium4 and supports both 32bit/64bit Windows
 	pentium4_x64	Emulates Pentium4 and supports only 64bit Window
+	pentium4_vc6	Emulates Pentium4 and supports Windows NT 3.1-4
 	v30_x86 	Emulates NEC V30 and supports both 32bit/64bit Windows
 	v30_x64 	Emulates NEC V30 and supports only 64bit Windows
+	v30_vc6 	Emulates NEC V30 and supports Windows NT 3.1-4
 	ia32_x86	Emulates IA32 and supports both 32bit/64bit Windows
 	ia32_x64	Emulates IA32 and supports only 64bit Windows
 
@@ -442,8 +453,8 @@ Please place msdos.exe and ntvdm.exe together.
 
 VC++ project files msdos.dsp/vcproj/vcxproj also contains the configurations
 for 80186, Pentium/PRO/MMX/2/3, and Cyrix MediaGX.
-You can build all binaries for several cpu models by running build6/9/15.bat.
-(VC++ 6.0 with SP6. VC++ 2008 with SP1, or VC++ 2017 are required)
+You can build all binaries for several cpu models by running build6/9/18.bat.
+(VC++ 6.0 with SP6. VC++ 2008 with SP1, or VC++ 2026 are required)
 
 
 ----- Internal Debugger
@@ -501,7 +512,7 @@ NOTE:
 ----- Memory Map
 
 000000H -	Conventional Memory (704KB)
-0B0000H -	MDA Text Video RAM (32KB)
+0B0000H -	MDA Text Video RAM or Conventional Memory(32KB)
 0B8000H -	CGA Text Video RAM (32KB)
 ----------
 0C0000H -	Upper Memory Block (224KB)
@@ -615,6 +626,33 @@ INT 14H		PC BIOS - Serial I/O
 	04H	Extended Initialize
 	0500H	Read Modem Control Register
 	0501H	Write Modem Control Register
+
+	04H	FOSSIL - Initialize Driver
+	05H	FOSSIL - Deinitialize Driver
+	06H	FOSSIL - Raise/Lower DTR
+	07H	FOSSIL - Return Timer Tick Parameters
+	08H	FOSSIL - Flush Output Buffer Waiting Till All Output is Done
+	09H	FOSSIL - Purge Output Buffer Throwing Away All Pending Output
+	0AH	FOSSIL - Purge Input Buffer Throwing Away All Pending Input
+	0BH	FOSSIL - Transmit No Wait
+	0CH	FOSSIL - Non-Destrictove Read Ahead
+	0DH	FOSSIL - Keyboard Read Without Wait
+	0EH	FOSSIL - Keyboard Read Witho Wait
+	0FH	FOSSIL - Enable/Disable Flow Control
+	10H	FOSSIL - Extended ^C/^K Checking and Transmit ON/OFF
+	11H	FOSSIL - Set Current Cursor Location
+	12H	FOSSIL - Read Current Cursor Location
+	13H	FOSSIL - Single Character ANSI Write to Screen
+	14H	FOSSIL - Enable or Disable Watchdog Processing
+	15H	FOSSIL - Write Character Tp Screen Using BIOS Support Routines
+	16H	FOSSIL - Insert/delete Function From Timer Tick Chain
+	17H	FOSSIL - Reboot System
+	18H	FOSSIL - Read Block
+	19H	FOSSIL - Write Block
+	1AH	FOSSIL - Break Begin or end
+	1BH	FOSSIL - Return Information About The Driver
+	7EH	FOSSIL - Install an External Application Function
+	7FH	FOSSIL - Remove an External Application Function
 
 INT 15H		PC BIOS
 
@@ -826,11 +864,22 @@ INT 21H		MS-DOS System Call
 	5BH	Create New File
 	5CH	Lock/Unlock File Access
 	5D00H	Server Function Call
+	5D01H	Commit All Files For Specified Computer/Process
+	5D02H	SHARE.EXE - Close File By Name
+	5D03H	SHARE.EXE - Close All Files For Given Computer
+	5D04H	SHARE.EXE - Close All Files For Given Process
+	5D05H	SHARE.EXE - Get Open File List Entry
 	5D06H	Get Address Of DOS Swappable Data Area
 	5D0AH	Set Extended Error Information
 	5E00H	Get Machine Name
+	5E01H	Set Machine Name
+	5F00H	Get Redirection Mode
+	5F01H	Set Redirection Mode
 	5F02H	Get Redirection List Entry
+	5F03H	Redirect Device
+	5F04H	Cancel Redirection
 	5F05H	Get Extended Redirection List Entry
+	5F06H	Get Full Redirection List
 	5F07H	Enable Drive
 	5F08H	Disable Drive
 	60H	Canonicalize Filename Or Path
@@ -909,11 +958,14 @@ INT 2FH		Multiplex Interrupt
 
 	0500H	DOS 3.0+ Critical Error Handler - Installation Check
 	05xxH	DOS 3.0+ Critical Error Handler - Expand Error Into String
+	1000H	SHARE.EXE - Installation Check
 	1200H	DOS 3.0+ internal - Installation Check
+	1201H	DOS 3.0+ internal - Close Current File
 	1202H	DOS 3.0+ internal - Get Interrupt Address
 	1203H	DOS 3.0+ Internal - Get DOS Data Segment
 	1204H	DOS 3.0+ internal - Normalize Path Separator
 	1205H	DOS 3.0+ internal - Output Character To Standard Output
+	1208H	DOS 3.0+ internal - Decrement SFT Reference Count
 	120DH	DOS 3.0+ internal - Get Date And Time
 	1211H	DOS 3.0+ internal - Normalize ASCIZ Filename
 	1212H	DOS 3.0+ internal - Get Length Of ASCIZ String
@@ -921,6 +973,7 @@ INT 2FH		Multiplex Interrupt
 	1214H	DOS 3.0+ internal - Compare Far Pointers
 	1216H	DOS 3.0+ internal - Get System File Table Entry
 	1217H	DOS 3.0+ internal - Get Current Directory Structure For Drive
+	1218H	DOS 3.0+ internal - Get Caller's Registers
 	121AH	DOS 3.0+ internal - Get File's Drive
 	121BH	DOS 3.0+ internal - Set Year/Length Of February
 	121EH	DOS 3.0+ internal - Compare Filenames
@@ -928,11 +981,14 @@ INT 2FH		Multiplex Interrupt
 	1220H	DOS 3.0+ internal - Get Job File Table Entry
 	1221H	DOS 3.0+ internal - Canonicalize File Name
 	1222H	DOS 3.0+ internal - Set Extended Error Info
+	1223H	DOS 3.0+ internal - Check If Character Device
+	1224H	DOS 3.0+ internal - Sharing Retry Delay
 	1225H	DOS 3.0+ internal - Get Length Of ASCIZ String
 	1226H	DOS 3.3+ internal - Open File
 	1227H	DOS 3.3+ internal - Close File
 	1228H	DOS 3.3+ internal - Move File Pointer
 	1229H	DOS 3.3+ internal - Read From File
+	122AH	DOS 3.0+ internal - Set Fast Open Entry Point
 	122BH	DOS 3.3+ internal - IOCTL
 	122CH	DOS 3.3+ internal - Get Device Chain
 	122DH	DOS 3.3+ internal - Get Extended Error Code
@@ -950,7 +1006,9 @@ INT 2FH		Multiplex Interrupt
 	160AH	Windows - Identify Windows Version And Type (*6)
 	1680H	Windows, DPMI - Release Current Virtual Machine Time-Slice
 	1683H	Windows 3+ - Get Current Virtual Machine ID
+	1684H	Windows 3+ - Get Device API Entry Point
 	1689H	Windows 3+ - Kernel Idle Call
+	168BH	Windows 3.1 - Set Focus to Specified Virtual Machine
 	1700H	MS Windows "WINOLDAP" - Identify WinOldAp Version
 	1701H	MS Windows "WINOLDAP" - Open Clipboard
 	1702H	MS Windows "WINOLDAP" - Empty Clipboard
@@ -977,6 +1035,8 @@ INT 2FH		Multiplex Interrupt
 	4F01H	BILING - Get Code Page
 	AE00H	Installable Command - Installation Check
 	AE01H	Installable Command - Execute
+	B800H	NETWORK - Installation Check
+	B809H	NETWORK - Get Version
 
 INT 33H		Mouse
 
@@ -1121,6 +1181,19 @@ CALL FAR XMS
 	8EH	XMS 3.0 - Get Extended EMB Handle Information
 	8FH	XMS 3.0 - Reallocate Any Extended Memory Block
 
+CALL FAR VTDÅiVirtual Timer Device VxD)
+
+	0000H	VTD - Get Version
+	0100H	VTD - Get Current System Time in ms
+	0101H	VTD - Get Current VM Time in ms
+
+CALL FAR SHELLÅiWindows Shell VxD)
+
+	0000H	SHELL - Get Version
+	0003H	SHELL - Message Box
+	0004H	SHELL - Get VM Title
+	0005H	SHELL - Set VM Title
+
 VDD (Virtual Device Driver)
 
 	C4H,C4H,51H	VDD BOP
@@ -1187,15 +1260,53 @@ Other BOP
 
 	C4H,C4H,12H	Get Memory Size BOP
 
+	C4H,C4H,50H	DOS Emulation BOP
+
+		00H	DEM Init / Check
+		01H	SUBST: Add Subst Drive
+		02H	SUBST: Delete Subst Drive
+		03H	SUBST: Query Subst Drive
+		04H	APPEND: Get Append Paths
+		05H	APPEND: Set Append Paths
+		06H	APPEND: Get State
+		07H	APPEND: Set State
+		08H	MEM: Get Extended / XMS / UMB Memory Info
+
+	C4H,C4H,52H	XMS BOP
+
 	C4H,C4H,54H	Command/Console BOP
 
 		00H	Kill the VDM
 		01H	Get New App to Start
+		02H	Get COMSPEC
+		03H	Save World
+		04H	Restore World
+		05H	Sync Environment
+		06H	Init Console / Standard Handles
 		07H	Check Binary Format
 		08H	Start External Command
+		09H	Get Init Info
 		0AH	Start Default 32-bit Command Interpreter
 		0BH	Set Exit Code
+		0CH	Get Standard Handle Info
+		0DH	Reinit Console
+		0EH	Get Startup / Autoexec Command Info
+		0FH	Check Binary Format
 		10H	Get Start Information
+		11H	Set Current Drive
+		12H	Get Current Drive
+		13H	Set Current Directory
+		14H	Get Current Directory
+
+	C4H,C4H,55H	Set Window Title BOP
+
+	C4H,C4H,57H	Misc / DOS Utility BOP
+
+		00H	Misc Init / Version Check
+		01H	Debug / Trace Hook Notification
+		02H	Query Memory Configuration
+		03H	Get Environment Variable
+		04H	Flush Console / Sync I/O
 
 	C4H,C4H,60H	NTVDM Get Version BOP
 

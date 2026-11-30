@@ -24,7 +24,7 @@ static struct
 	else WriteWord(m_ea,val); \
 }
 
-#define GetnextRMWord ReadWord(m_ea+2)
+#define GetnextRMWord ReadWord(m_ea-m_eo+(UINT16)(m_eo+2))
 
 #define GetRMWordOffset(offs) \
 		ReadWord(m_ea-m_eo+(UINT16)(m_eo+offs))

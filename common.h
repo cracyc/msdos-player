@@ -40,6 +40,7 @@
 #include <tlhelp32.h>
 #include <setupapi.h>
 #include <winsock.h>
+#include <signal.h>
 #ifndef _MSC_VC6
 #include <intrin.h>
 #include <psapi.h>
@@ -372,6 +373,42 @@
 #define SUBLANG_ZULU_SOUTH_AFRICA                   0x01    // isiZulu / Zulu (South Africa) 0x0435 zu-ZA
 #endif
 
+typedef struct _UNICODE_STRING {
+	USHORT Length;
+	USHORT MaximumLength;
+	PWSTR  Buffer;
+} UNICODE_STRING, *PUNICODE_STRING;
+
+typedef struct _STRING {
+	USHORT Length;
+	USHORT MaximumLength;
+	PCHAR  Buffer;
+} OEM_STRING, *POEM_STRING;
+
+#ifndef HIGH_SURROGATE_START
+#define HIGH_SURROGATE_START            0xd800
+#endif
+#ifndef HIGH_SURROGATE_END
+#define HIGH_SURROGATE_END              0xdbff
+#endif
+#ifndef LOW_SURROGATE_START
+#define LOW_SURROGATE_START             0xdc00
+#endif
+#ifndef LOW_SURROGATE_END
+#define LOW_SURROGATE_END               0xdfff
+#endif
+#ifndef IS_HIGH_SURROGATE
+#define IS_HIGH_SURROGATE(wch)          (((wch) >= HIGH_SURROGATE_START) && ((wch) <= HIGH_SURROGATE_END))
+#endif
+
+#ifndef IS_LOW_SURROGATE
+#define IS_LOW_SURROGATE(wch)           (((wch) >= LOW_SURROGATE_START) && ((wch) <= LOW_SURROGATE_END))
+#endif
+
+#ifndef IS_SURROGATE_PAIR
+#define IS_SURROGATE_PAIR(hs, ls)       (IS_HIGH_SURROGATE(hs) && IS_LOW_SURROGATE(ls))
+#endif
+
 // for Microsoft Visual C++ 6.0
 #ifdef _MSC_VC6
 typedef struct _CONSOLE_FONT_INFO {
@@ -512,7 +549,10 @@ void add_cpu_trace(UINT32 pc, UINT16 cs, UINT32 eip, BOOL op32);
 bool in_iret_table(int num);
 #endif
 
-// np21w printer emulation
+/* ----------------------------------------------------------------------------
+	np21w printer emulation
+---------------------------------------------------------------------------- */
+
 #define SUPPORT_NP21W_PRINTER
 
 #ifdef SUPPORT_NP21W_PRINTER

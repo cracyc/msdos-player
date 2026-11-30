@@ -894,6 +894,7 @@ __declspec(dllexport) DWORD WINAPI demFileDelete(IN LPCSTR FileName)
 	return GetLastError();
 }
 
+#pragma pack(push, 1)
 typedef struct _DOS_FIND_FILE_BLOCK
 {
 	CHAR DriveLetter;
@@ -909,90 +910,202 @@ typedef struct _DOS_FIND_FILE_BLOCK
 	DWORD FileSize;
 	CHAR FileName[13];
 } DOS_FIND_FILE_BLOCK, *PDOS_FIND_FILE_BLOCK;
+#pragma pack(pop)
 
-__declspec(dllexport) DWORD WINAPI demFileFindFirst(PVOID lpFindFileData, LPCSTR FileName, WORD AttribMask)
+typedef struct _UNICODE_STRING {
+	USHORT Length;
+	USHORT MaximumLength;
+PWSTR  Buffer;
+} UNICODE_STRING, *PUNICODE_STRING;
+
+typedef struct _ANSI_STRING {
+	USHORT Length;
+	USHORT MaximumLength;
+	PSTR   Buffer;
+} ANSI_STRING, *PANSI_STRING;
+
+typedef struct _STRING {
+	USHORT Length;
+	USHORT MaximumLength;
+	PCHAR  Buffer;
+} OEM_STRING, *POEM_STRING;
+
+#ifndef _countof
+#define _countof(array) (sizeof(array) / sizeof(array[0]))
+#endif
+
+#define FA_NORMAL       0x0000
+#define FA_READONLY     0x0001 // FILE_ATTRIBUTE_READONLY
+#define FA_HIDDEN       0x0002 // FILE_ATTRIBUTE_HIDDEN
+#define FA_SYSTEM       0x0004 // FILE_ATTRIBUTE_SYSTEM
+#define FA_VOLID        0x0008
+#define FA_DIRECTORY    0x0010 // FILE_ATTRIBUTE_DIRECTORY
+#define FA_ARCHIVE      0x0020 // FILE_ATTRIBUTE_ARCHIVE
+#define FA_DEVICE       0x0040 // FILE_ATTRIBUTE_DEVICE
+
+#define FA_VALID        (FA_ARCHIVE | FA_DIRECTORY | FA_SYSTEM | FA_HIDDEN | FA_READONLY | FA_NORMAL)
+
+#define NT_TO_DOS_FA(Attrs) (((Attrs) == FILE_ATTRIBUTE_NORMAL) ? FA_NORMAL : (LOBYTE(Attrs) & FA_VALID))
+
+#define RTL_FIELD_SIZE(type, field) (sizeof(((type *)0)->field))
+#define RTL_SIZEOF_THROUGH_FIELD(type, field) (FIELD_OFFSET(type, field) + RTL_FIELD_SIZE(type, field))
+
+BOOLEAN MyRtlIsNameLegalDOS8Dot3(PUNICODE_STRING Name, POEM_STRING OemName, PBOOLEAN NameContainsSpaces)
 {
-	BOOLEAN Success = TRUE;
-	WIN32_FIND_DATAA FindData;
+	typedef BOOLEAN (NTAPI *RtlIsNameLegalDOS8Dot3Function)(PUNICODE_STRING Name, POEM_STRING OemName, PBOOLEAN NameContainsSpaces);
+	HMODULE hLibrary = NULL;
+	RtlIsNameLegalDOS8Dot3Function lpfnRtlIsNameLegalDOS8Dot3 = NULL;
+	BOOLEAN bResult = FALSE;
+
+	if((hLibrary = GetModuleHandleA("ntdll.dll")) != NULL) {
+		if((lpfnRtlIsNameLegalDOS8Dot3 = (RtlIsNameLegalDOS8Dot3Function)(GetProcAddress(hLibrary, "RtlIsNameLegalDOS8Dot3"))) != NULL) {
+			bResult = lpfnRtlIsNameLegalDOS8Dot3(Name, OemName, NameContainsSpaces);
+		}
+	}
+	return bResult;
+}
+
+static BOOLEAN dempIsFileMatch(PWIN32_FIND_DATAA FindData, WORD AttribMask, LPCSTR* ShortName)
+{
+	/* Convert in place the attributes to DOS format */
+	FindData->dwFileAttributes = NT_TO_DOS_FA(FindData->dwFileAttributes);
+
+	/* Check the attributes */
+	if ((FindData->dwFileAttributes & (FA_HIDDEN | FA_SYSTEM | FA_DIRECTORY))
+		& ~AttribMask)
+	{
+		return FALSE;
+	}
+
+	/* Check whether the file has a 8.3 file name */
+	if (*FindData->cAlternateFileName)
+	{
+		/* Use the available one */
+		*ShortName = FindData->cAlternateFileName;
+		return TRUE;
+	}
+	else
+	{
+		/*
+		 * Verify whether the original long name is actually a valid
+		 * 8.3 file name. Note that we cannot use GetShortPathName()
+		 * since the latter works on full paths, that we do not always have.
+		 */
+		BOOLEAN IsNameLegal = FALSE;
+		BOOLEAN SpacesInName = FALSE;
+		WCHAR FileNameBufferU[_countof(FindData->cFileName) + 1];
+		UNICODE_STRING FileNameU;
+		int wlen;
+
+		if((wlen = MultiByteToWideChar(CP_ACP, 0, FindData->cFileName, -1, FileNameBufferU, _countof(FileNameBufferU))) > 0)
+		{
+			FileNameU.Buffer = FileNameBufferU;
+			FileNameU.Length = (USHORT)((wlen - 1) * sizeof(WCHAR));
+			FileNameU.MaximumLength = (USHORT)(wlen * sizeof(WCHAR));
+
+			IsNameLegal = MyRtlIsNameLegalDOS8Dot3(&FileNameU, NULL, &SpacesInName);
+
+			if (IsNameLegal && !SpacesInName)
+			{
+				/* We can use the original name */
+				*ShortName = FindData->cFileName;
+				return TRUE;
+			}
+		}
+	}
+
+	return FALSE;
+}
+
+__declspec(dllexport) DWORD WINAPI demFileFindFirst(PVOID pFindFileData, LPCSTR FileName, WORD AttribMask)
+{
+	PDOS_FIND_FILE_BLOCK FindFileBlock = (PDOS_FIND_FILE_BLOCK)pFindFileData;
 	HANDLE SearchHandle;
-	PDOS_FIND_FILE_BLOCK FindFileBlock = (PDOS_FIND_FILE_BLOCK)lpFindFileData;
+	WIN32_FIND_DATAA FindData;
+	LPCSTR ShortName = NULL;
+
+	/* Reset the private block fields */
+	RtlZeroMemory(FindFileBlock, RTL_SIZEOF_THROUGH_FIELD(DOS_FIND_FILE_BLOCK, SearchHandle));
+
+	// TODO: Handle FA_VOLID for volume label.
+	if (AttribMask & FA_VOLID)
+	{
+		AttribMask &= ~FA_VOLID; // Remove it for the time being...
+	}
+
+	/* Filter out the ignored attributes */
+	AttribMask &= ~(FA_DEVICE | FA_ARCHIVE | FA_READONLY);
 
 	/* Start a search */
 	SearchHandle = FindFirstFileA(FileName, &FindData);
-	if (SearchHandle == INVALID_HANDLE_VALUE) return GetLastError();
-
-	do
-	{
-		/* Check the attributes and retry as long as we haven't found a matching file */
-		if (!((FindData.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN |
-		                                    FILE_ATTRIBUTE_SYSTEM |
-		                                    FILE_ATTRIBUTE_DIRECTORY))
-		     & ~AttribMask))
-		{
-			break;
-		}
-	}
-	while ((Success = FindNextFileA(SearchHandle, &FindData)));
-
-	/* If we failed at some point, close the search and return an error */
-	if (!Success)
-	{
-		FindClose(SearchHandle);
+	if (SearchHandle == INVALID_HANDLE_VALUE)
 		return GetLastError();
+
+	/* Check the attributes and retry as long as we haven't found a matching file */
+	while (!dempIsFileMatch(&FindData, AttribMask, &ShortName))
+	{
+		/* Continue searching. If we fail at some point,
+		 * stop the search and return an error. */
+		if (!FindNextFileA(SearchHandle, &FindData))
+		{
+			FindClose(SearchHandle);
+			return GetLastError();
+		}
 	}
 
 	/* Fill the block */
-	FindFileBlock->DriveLetter  = 'A' + (_getdrive() - 1);
+	FindFileBlock->DriveLetter  = _getdrive() - 1 + 'A';
+	strncpy(FindFileBlock->Pattern, FileName, _countof(FindFileBlock->Pattern));
 	FindFileBlock->AttribMask   = (UCHAR)AttribMask;
 	FindFileBlock->SearchHandle = SearchHandle;
 	FindFileBlock->Attributes   = LOBYTE(FindData.dwFileAttributes);
 	FileTimeToDosDateTime(&FindData.ftLastWriteTime,
 	                      &FindFileBlock->FileDate,
 	                      &FindFileBlock->FileTime);
-	FindFileBlock->FileSize = FindData.nFileSizeHigh ? 0xFFFFFFFF
+	FindFileBlock->FileSize = FindData.nFileSizeHigh ? MAXDWORD
 	                                                 : FindData.nFileSizeLow;
-	/* Build a short path name */
-	if (*FindData.cAlternateFileName)
-		strncpy(FindFileBlock->FileName, FindData.cAlternateFileName, sizeof(FindFileBlock->FileName));
-	else
-		GetShortPathNameA(FindData.cFileName, FindFileBlock->FileName, sizeof(FindFileBlock->FileName));
+
+	/* Copy the NULL-terminated short file name */
+	strncpy(FindFileBlock->FileName, ShortName, _countof(FindFileBlock->FileName));
+	FindFileBlock->FileName[_countof(FindFileBlock->FileName) - 1] = '\0';
 
 	return ERROR_SUCCESS;
 }
 
-__declspec(dllexport) DWORD WINAPI demFileFindNext(OUT PVOID lpFindFileData)
+__declspec(dllexport) DWORD WINAPI demFileFindNext(PVOID pFindFileData)
 {
+	PDOS_FIND_FILE_BLOCK FindFileBlock = (PDOS_FIND_FILE_BLOCK)pFindFileData;
+	HANDLE SearchHandle = FindFileBlock->SearchHandle;
 	WIN32_FIND_DATAA FindData;
-	PDOS_FIND_FILE_BLOCK FindFileBlock = (PDOS_FIND_FILE_BLOCK)lpFindFileData;
+	LPCSTR ShortName = NULL;
 
 	do
 	{
-		/* Continue searching as long as we haven't found a matching file */
-
-		/* If we failed at some point, close the search and return an error */
-		if (!FindNextFileA(FindFileBlock->SearchHandle, &FindData))
+		/* Continue searching. If we fail at some point,
+		 * stop the search and return an error. */
+		if (!FindNextFileA(SearchHandle, &FindData))
 		{
-			FindClose(FindFileBlock->SearchHandle);
+			FindClose(SearchHandle);
+
+			/* Reset the private block fields */
+			RtlZeroMemory(FindFileBlock, RTL_SIZEOF_THROUGH_FIELD(DOS_FIND_FILE_BLOCK, SearchHandle));
 			return GetLastError();
 		}
 	}
-	while ((FindData.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN |
-	                                     FILE_ATTRIBUTE_SYSTEM |
-	                                     FILE_ATTRIBUTE_DIRECTORY))
-	       & ~FindFileBlock->AttribMask);
+	/* Check the attributes and retry as long as we haven't found a matching file */
+	while (!dempIsFileMatch(&FindData, FindFileBlock->AttribMask, &ShortName));
 
 	/* Update the block */
 	FindFileBlock->Attributes = LOBYTE(FindData.dwFileAttributes);
 	FileTimeToDosDateTime(&FindData.ftLastWriteTime,
 	                      &FindFileBlock->FileDate,
 	                      &FindFileBlock->FileTime);
-	FindFileBlock->FileSize = FindData.nFileSizeHigh ? 0xFFFFFFFF
+	FindFileBlock->FileSize = FindData.nFileSizeHigh ? MAXDWORD
 	                                                 : FindData.nFileSizeLow;
-	/* Build a short path name */
-	if (*FindData.cAlternateFileName)
-		strncpy(FindFileBlock->FileName, FindData.cAlternateFileName, sizeof(FindFileBlock->FileName));
-	else
-		GetShortPathNameA(FindData.cFileName, FindFileBlock->FileName, sizeof(FindFileBlock->FileName));
+
+	/* Copy the NULL-terminated short file name */
+	strncpy(FindFileBlock->FileName, ShortName, _countof(FindFileBlock->FileName));
+	FindFileBlock->FileName[_countof(FindFileBlock->FileName) - 1] = '\0';
 
 	return ERROR_SUCCESS;
 }
@@ -1007,102 +1120,83 @@ __declspec(dllexport) UCHAR WINAPI demGetPhysicalDriveType(IN UCHAR DriveNumber)
 	return 0;
 }
 
-#if 1
-static __inline  char *my_strchr(char *str, int chr)
-{
-	return (char *)_mbschr((unsigned char *)(str), (unsigned int)(chr));
-}
-static __inline  char *my_strrchr(char *str, int chr)
-{
-	return (char *)_mbsrchr((unsigned char *)(str), (unsigned int)(chr));
-}
-#else
-#define my_strchr(str, chr) strchr((str), (chr))
-#define my_strrchr(str, chr) strrchr((str), (chr))
-#endif
-
-static BOOL IsInvalidName(char *Name, size_t Length)
-{
-	if(strcmp(Name, ".") == 0 || strcmp(Name, "..") == 0) {
-		return FALSE;
-	}
-	if(strlen(Name) > Length) {
-		return TRUE;
-	}
-	if(my_strchr(Name, ' ') != NULL ||
-	   my_strchr(Name, '"') != NULL ||
-	   my_strchr(Name, '<') != NULL ||
-	   my_strchr(Name, '>') != NULL ||
-	   my_strchr(Name, '|') != NULL ||
-	   my_strchr(Name, ':') != NULL ||
-	   my_strchr(Name, '*') != NULL ||
-	   my_strchr(Name, '?') != NULL ||
-	   my_strchr(Name, '.') != NULL) {
-		return TRUE;
-	}
-	return FALSE;
-}
-
 __declspec(dllexport) BOOL WINAPI demIsShortPathName(LPCSTR Path, BOOL Unknown)
 {
-	if(Path == NULL || Path[0] == '\0') {
+	WCHAR wcPath[MAX_PATH];
+	LPWSTR p;
+
+	if(Path == NULL || *Path == '\0') {
 		return FALSE;
 	}
-	if(((Path[0] >= 'A' && Path[0] <= 'Z') || (Path[0] >= 'a' && Path[0] <= 'z')) && Path[1] == ':') {
-		Path += 2;
-	}
-	while(Path[0] != '\0') {
-		char Name[MAX_PATH], *Sep1, *Sep2, *Ext;
 
-		strncpy(Name, Path, MAX_PATH);
-		Name[MAX_PATH - 1] = '\0';
-		
-		if((Sep1 = my_strchr(Name, '\\')) != NULL) {
-			*Sep1 = '\0';
+	if(MultiByteToWideChar(CP_ACP, 0, Path, -1, wcPath, MAX_PATH) <= 1) {
+		return FALSE;
+	}
+
+	p = wcPath;
+
+	if(((*p >= L'A' && *p <= L'Z') || (*p >= L'a' && *p <= L'z')) && (*(p + 1) == L':')) {
+		p += 2;
+		if (*p == L'\\' || *p == L'/') {
+			p++;
 		}
-		if((Sep2 = my_strchr(Name, '/')) != NULL) {
-			*Sep2 = '\0';
+	} else if((*p == L'\\' || *p == L'/') && (*(p + 1) == L'\\' || *(p + 1) == L'/')) {
+		p += 2;
+	} else if(*p == L'\\' || *p == L'/') {
+		p += 1;
+	}
+
+	while (*p != L'\0') {
+		LPWSTR slash = p;
+		SIZE_T len;
+
+		while(*slash != L'\0' && *slash != L'\\' && *slash != L'/') {
+			slash++;
 		}
-		Path += strlen(Name) + (Sep1 || Sep2 ? 1 : 0);
-		
-		if(Name[0] == '\0' || strcmp(Name, ".") == 0 || strcmp(Name, "..") == 0) {
-			continue;
+
+		len = (SIZE_T)(slash - p);
+
+		if (len == 0) {
+			if (*slash != L'\0' && *(slash + 1) == L'\0') {
+				break;
+			}
+			return FALSE;
 		}
-		if((Ext = my_strrchr(Name, '.')) != NULL) {
-			*Ext++ = '\0';
-			if(IsInvalidName(Ext, 3)) {
+
+		if (!((len == 1 && *p == L'.') || (len == 2 && *p == L'.' && *(p + 1) == L'.'))) {
+			UNICODE_STRING uName;
+			BOOLEAN containsSpaces = FALSE;
+
+			uName.Buffer = p;
+			uName.Length = (USHORT)(len * sizeof(WCHAR));
+			uName.MaximumLength = uName.Length;
+
+			if (!MyRtlIsNameLegalDOS8Dot3(&uName, NULL, &containsSpaces) || containsSpaces) {
 				return FALSE;
 			}
 		}
-		if(IsInvalidName(Name, 8)) {
-			return FALSE;
+
+		if (*slash == L'\0') {
+			break;
 		}
+		p = slash + 1;
 	}
+
 	return TRUE;
 }
 
 __declspec(dllexport) DWORD WINAPI demSetCurrentDirectoryGetDrive(LPCSTR CurrentDirectory, PUCHAR DriveNumber)
 {
-	char FullPath[MAX_PATH];
-
 	if(!SetCurrentDirectoryA(CurrentDirectory)) {
 		return GetLastError();
 	}
 	if(DriveNumber != NULL) {
 		if(CurrentDirectory[0] >= 'A' && CurrentDirectory[0] <= 'Z' && CurrentDirectory[1] == ':') {
-			*DriveNumber = (CurrentDirectory[0] - 'A') + 1;
+			*DriveNumber = (UCHAR)(CurrentDirectory[0] - 'A');
 		} else if(CurrentDirectory[0] >= 'a' && CurrentDirectory[0] <= 'z' && CurrentDirectory[1] == ':') {
-			*DriveNumber = (CurrentDirectory[0] - 'a') + 1;
-		} else if(GetFullPathNameA(CurrentDirectory, MAX_PATH, FullPath, NULL) != 0 && FullPath[1] == ':') {
-			if(FullPath[0] >= 'A' && FullPath[0] <= 'Z') {
-				*DriveNumber = (FullPath[0] - 'A') + 1;
-			} else if(FullPath[0] >= 'a' && FullPath[0] <= 'z') {
-				*DriveNumber = (FullPath[0] - 'a') + 1;
-			} else {
-				*DriveNumber = (UCHAR)_getdrive();
-			}
+			*DriveNumber = (UCHAR)(CurrentDirectory[0] - 'a');
 		} else {
-			*DriveNumber = (UCHAR)_getdrive();
+			*DriveNumber = (UCHAR)(_getdrive() - 1);
 		}
 	}
 	return ERROR_SUCCESS;
@@ -1198,7 +1292,7 @@ __declspec(dllexport) WORD WINAPI VDDReserveIrqLine(HANDLE hvdd, WORD line)
 
 __declspec(dllexport) BOOL WINAPI VDDReleaseIrqLine(HANDLE hvdd, WORD line)
 {
-	return func.VDDReleaseIrqLine(hvdd, line);;
+	return func.VDDReleaseIrqLine(hvdd, line);
 }
 
 __declspec(dllexport) BOOL WINAPI VDDInstallIOHook(HANDLE hvdd, WORD cPortRange, PVDD_IO_PORTRANGE pPortRange, PVDD_IO_HANDLERS IOhandler)
@@ -1302,11 +1396,11 @@ enum btnval
 	kBtnHelp = 9
 };
 
-__declspec(dllexport) DWORD WOWSysErrorBox(LPCSTR title, LPCSTR message, ULONG btn1, ULONG btn2, ULONG btn3)
+__declspec(dllexport) DWORD WINAPI WOWSysErrorBox(LPCSTR title, LPCSTR message, ULONG btn1, ULONG btn2, ULONG btn3)
 {
 	ULONG mbbtn = MB_DEFBUTTON1;
 	ULONG btn;
-	int ret;
+	ULONG ret;
 	
 	if(btn2 & 0x8000) {
 		mbbtn = MB_DEFBUTTON2;
@@ -1342,7 +1436,7 @@ __declspec(dllexport) DWORD WOWSysErrorBox(LPCSTR title, LPCSTR message, ULONG b
 			mbbtn |= MB_OK;
 			break;
 	}
-	ret = MessageBoxA(NULL, title, message, mbbtn);
+	ret = MessageBoxA(NULL, message, title, mbbtn);
 	switch(ret) {
 		case IDOK:
 			ret = kBtnOk;
@@ -1370,11 +1464,11 @@ __declspec(dllexport) DWORD WOWSysErrorBox(LPCSTR title, LPCSTR message, ULONG b
 			ret = kBtnClose;
 			break;
 	}
-	if((btn1 == ret) || ((btn1 == kBtnClose) && (ret == kBtnCancel))) {
+	if(((btn1 & 0xf) == ret) || (((btn1 & 0xf) == kBtnClose) && (ret == kBtnCancel))) {
 		return 1;
-	} else if((btn2 == ret) || ((btn2 == kBtnClose) && (ret == kBtnCancel))) {
+	} else if(((btn2 & 0xf) == ret) || (((btn2 & 0xf) == kBtnClose) && (ret == kBtnCancel))) {
 		return 2;
-	} else if((btn3 == ret) || ((btn3 == kBtnClose) && (ret == kBtnCancel))) {
+	} else if(((btn3 & 0xf) == ret) || (((btn3 & 0xf) == kBtnClose) && (ret == kBtnCancel))) {
 		return 3;
 	}
 	return 1;
