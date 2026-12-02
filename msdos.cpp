@@ -25890,8 +25890,12 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 		seg += (ofs >> 4);
 	}
 	
-	// PSP
-	msdos_mcb_create(seg++, 'M', PSP_SYSTEM, PSP_SIZE >> 4);
+	// PSP of the root shell: as in DOS, its memory block belongs to it (not
+	// to DOS, owner 0008h), so a shell such as 4DOS that the player starts
+	// finds a shell below it and does not take itself for the root shell,
+	// which may not exit ("Attempt to exit from root shell")
+	msdos_mcb_create(seg, 'M', seg + 1, PSP_SIZE >> 4, "COMMAND");
+	seg++;
 	current_psp = seg;
 	psp_t *psp = msdos_psp_create(seg, seg + (PSP_SIZE >> 4), -1, env_seg);
 	psp->parent_psp = current_psp;
