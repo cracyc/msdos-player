@@ -52,6 +52,8 @@ MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-n[L[,C]]]
 	-p	record current code page when convert command file
 	-d	pretend running under straight DOS, not Windows
 	-e	use a reduced environment block
+	-e<N>	use the full environment in an N-byte block (DOSXNT: below 7680)
+	-ep	the PATH is MSDOS_PATH alone, without the host PATH, when MSDOS_PATH is set
 	-f	set the limit on number of files process can open
 	-i	ignore invalid instructions
 	-m	restrict free memory to 0x7FFF paragraphs

@@ -9,6 +9,8 @@
 #include "msdos.h"
 
 void exit_handler();
+static int env_size_option = 0;	// -e<N>: the environment block's size
+static bool msdos_path_only = false;	// -ep: the DOS PATH is MSDOS_PATH alone
 
 #ifdef _MSC_VC6
 void fatalerror(const char *format, ...)
@@ -4882,8 +4884,17 @@ int main(int argc, char *argv[], char *envp[])
 		} else if(_strnicmp(argv[i], "-d", 2) == 0) {
 			no_windows = true;
 			arg_offset++;
+		} else if(_strnicmp(argv[i], "-ep", 3) == 0) {
+			msdos_path_only = true;
+			arg_offset++;
 		} else if(_strnicmp(argv[i], "-e", 2) == 0) {
-			standard_env = 1;
+			if(IS_NUMERIC(argv[i][2])) {
+				// -e<N>: the full environment in an N-byte block
+				env_size_option = ((atoi(&argv[i][2]) + 15) >> 4) << 4;
+				env_size_option = max(160, min(32768, env_size_option));
+			} else {
+				standard_env = 1;
+			}
 			arg_offset++;
 		} else if(_strnicmp(argv[i], "-f", 2) == 0) {
 			if(IS_NUMERIC(argv[i][2])) {
@@ -5022,6 +5033,8 @@ int main(int argc, char *argv[], char *envp[])
 			"\t-p\trecord current code page when convert command file\n"
 			"\t-d\tpretend running under straight DOS, not Windows\n"
 			"\t-e\tuse a reduced environment block\n"
+			"\t-e<N>\tuse the full environment in an N-byte block\n"
+			"\t-ep\tthe PATH is MSDOS_PATH alone, when MSDOS_PATH is set\n"
 			"\t-f\tset the limit on number of files process can open\n"
 			"\t-i\tignore invalid instructions\n"
 			"\t-m\trestrict free memory to 0x7FFF paragraphs\n"
@@ -6212,6 +6225,22 @@ process_t *msdos_process_info_get(UINT16 psp_seg, bool show_error = true)
 		}
 	}
 	if(show_error) {
+		// a PSP a DOS extender made for its program (DOSXNT: int 21h 50h,
+		// 55h) is no process of ours: it belongs to the process its parent
+		// PSPs lead to
+		UINT16 seg = psp_seg;
+		for(int depth = 0; depth < 8 && seg != 0 && ((UINT32)seg << 4) < MEMORY_END; depth++) {
+			UINT16 parent = ((psp_t *)(mem + ((UINT32)seg << 4)))->parent_psp;
+			if(parent == seg) {
+				break;
+			}
+			seg = parent;
+			for(int i = 0; i < MAX_PROCESS; i++) {
+				if(process_table[i].psp == seg) {
+					return(&process_table[i]);
+				}
+			}
+		}
 		fatalerror("invalid psp address\n");
 	}
 	return(NULL);
@@ -18290,7 +18319,7 @@ inline void msdos_int_21h_4fh()
 inline void msdos_int_21h_50h()
 {
 	if(current_psp != CPU_BX) {
-		process_t *process = msdos_process_info_get(current_psp);
+		process_t *process = msdos_process_info_get(current_psp, false);
 		if(process != NULL) {
 			process->psp = CPU_BX;
 		}
@@ -25429,6 +25458,9 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	ofs = 0;
 	
 	env_size = standard_env ? 2048 : 8192;
+	if(env_size_option != 0) {
+		env_size = env_size_option;
+	}
 	
 	if(argc > 1 && (_stricmp(msdos_file_name(argv[0]), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(argv[0]), "COMMAND") == 0)) {
 		for(int i = 1; i < argc; i++) {
@@ -25459,7 +25491,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 			my_strcpy_s(env_path, ENV_SIZE, short_path);
 		}
 	}
-	if(GetEnvironmentVariableW(L"PATH", wc_path, ENV_SIZE) != 0)  {
+	if(!(msdos_path_only && env_path[0] != '\0') && GetEnvironmentVariableW(L"PATH", wc_path, ENV_SIZE) != 0)  {
 		if((short_path = msdos_get_multiple_short_path(wc_path)) != NULL && short_path[0] != '\0') {
 			if(env_path[0] != '\0') {
 				my_strcat_s(env_path, ENV_SIZE, ";");
