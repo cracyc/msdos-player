@@ -6177,6 +6177,7 @@ process_t *msdos_process_info_create(UINT16 psp_seg, const char *path)
 		if(process_table[i].psp == 0 || process_table[i].psp == psp_seg) {
 			memset(&process_table[i], 0, sizeof(process_t));
 			process_table[i].psp = psp_seg;
+			process_table[i].own_psp = psp_seg;
 
 			my_strcpy_s(process_table[i].module_dir, sizeof(process_table[i].module_dir), msdos_short_full_dir(path));
 //#ifdef USE_DEBUGGER
@@ -11166,21 +11167,30 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 	if(current_process == NULL) {
 		throw(0x1f); // general failure
 	}
+	// The process made a PSP of its own children current (int 21h AH=50h:
+	// its entry followed) and ends that one: as in DOS only that PSP ends,
+	// and the process goes on at the PSP's int 22h address.  Borland's DPMI
+	// host does this: TLINK 5.x makes DPMILOAD's resident PSP current, ends
+	// it with AH=4Ch, and then ends itself.
+	bool switched = (current_process->own_psp != 0 && current_process->own_psp != psp_seg &&
+			 psp->parent_psp == current_process->own_psp);
 #ifdef ENABLE_DEBUG_OPEN_FILE
 	if(fp_debug_log != NULL) {
-		fprintf(fp_debug_log, "process_terminate\tretval=%d\t%s\n", ret, current_process->module_path);
+		fprintf(fp_debug_log, "process_terminate\tretval=%d\t%s%s\n", ret, current_process->module_path, switched ? "\t(switched psp)" : "");
 	}
 #endif
-	int_10h_feh_called = current_process->parent_int_10h_feh_called;
-	int_10h_ffh_called = current_process->parent_int_10h_ffh_called;
-	if(current_process->called_by_int2eh) {
-		CPU_AX = ret;
+	if(!switched) {
+		int_10h_feh_called = current_process->parent_int_10h_feh_called;
+		int_10h_ffh_called = current_process->parent_int_10h_ffh_called;
+		if(current_process->called_by_int2eh) {
+			CPU_AX = ret;
+		}
+		CPU_LOAD_SREG(CPU_DS_INDEX, current_process->parent_ds);
+		CPU_LOAD_SREG(CPU_ES_INDEX, current_process->parent_es);
+		CPU_BP = current_process->parent_bp;
+		CPU_SI = current_process->parent_si;
+		CPU_DI = current_process->parent_di;
 	}
-	CPU_LOAD_SREG(CPU_DS_INDEX, current_process->parent_ds);
-	CPU_LOAD_SREG(CPU_ES_INDEX, current_process->parent_es);
-	CPU_BP = current_process->parent_bp;
-	CPU_SI = current_process->parent_si;
-	CPU_DI = current_process->parent_di;
 	
 	if(mem_free) {
 		int mcb_seg, umb_linked;
@@ -11221,7 +11231,9 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 	}
 	msdos_stdio_reopen();
 	
-	if(current_psp != psp->parent_psp) {
+	if(switched) {
+		current_process->psp = current_process->own_psp;
+	} else if(current_psp != psp->parent_psp) {
 		memset(current_process, 0, sizeof(process_t));
 	}
 	current_psp = psp->parent_psp;
