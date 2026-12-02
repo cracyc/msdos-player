@@ -10877,8 +10877,10 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 	int paragraphs, free_paragraphs = msdos_mem_get_free(first_mcb);
 	UINT16 cs, ss, ip, sp;
 	int start_seg = 0;
+	bool is_exe = false;
 	
 	if(header->mz == 0x4d5a || header->mz == 0x5a4d) {
+		is_exe = true;
 		// memory allocation
 		int header_size = header->header_size * 16;
 		int load_size = (header->pages & 0x7ff) * 512 - header_size;
@@ -10928,7 +10930,11 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		cs = header->init_cs + start_seg;
 		ss = header->init_ss + start_seg;
 		ip = header->init_ip;
-		sp = header->init_sp - 2; // for symdeb
+		// DOS starts an EXE with SP = e_sp: programs such as HDPMI size their
+		// block from SS:SP, and with SP 2 bytes lower they kept a paragraph
+		// too few, so their stack overwrote the MCB after the shrunk block.
+		// Only AX=4B01h returns SP - 2, with AX at SS:SP (see below; symdeb).
+		sp = header->init_sp;
 	} else {
 		// memory allocation
 		if(free_paragraphs < 0x1000) {
@@ -11101,7 +11107,9 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		CPU_LOAD_SREG(CPU_ES_INDEX, psp_seg);
 		CPU_LOAD_SREG(CPU_SS_INDEX, ss);
 		
-		*(UINT16 *)(mem + (ss << 4) + sp) = 0;
+		if(!is_exe) {
+			*(UINT16 *)(mem + (ss << 4) + sp) = 0;
+		}
 		CPU_JMP_FAR(cs, ip);
 		
 		char module_path[MAX_PATH];
@@ -11122,6 +11130,9 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		}
 #endif
 	} else if(al == 0x01) {
+		if(is_exe) {
+			sp -= 2;
+		}
 		// copy ss:sp and cs:ip to param block
 		param->sp = sp;
 		param->ss = ss;
