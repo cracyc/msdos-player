@@ -16780,6 +16780,26 @@ inline void msdos_int_21h_3bh(int lfn)
 	}
 }
 
+// A new DOS handle must fit the process's handle table: 20 entries (the
+// PSP's), or the count set with int 21h AH=67h.  Real DOS fails the call with
+// error 4 when it is full, and programs count their free handles that way:
+// Borland's run-time (TASM, TLINK) opens NUL until that fails, storing each
+// handle in a small array.  Device and write-mode opens were not limited, so
+// such a loop ran past its array (and the stack) once a parent process held
+// handles of its own, e.g. TASM or TLINK started by Micro-C's CC.
+int msdos_fd_limit(int fd)
+{
+	if(fd != -1) {
+		process_t *process = msdos_process_info_get(current_psp, false);
+		if(fd >= (process ? process->max_files : max_files)) {
+			_close(fd);
+			fd = -1;
+			_doserrno = ERROR_TOO_MANY_OPEN_FILES;
+		}
+	}
+	return(fd);
+}
+
 inline void msdos_int_21h_3ch()
 {
 	const char *path = msdos_local_file_path((char *)(mem + CPU_DS_BASE + CPU_DX), 0);
@@ -16789,14 +16809,14 @@ inline void msdos_int_21h_3ch()
 	int lpt_port = 0;
 	
 	if(msdos_is_device_path(path)) {
-		fd = msdos_open_device(path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+		fd = msdos_fd_limit(msdos_open_device(path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_3ch\tfd=%d\tw\t%s\n", fd, path);
 		}
 #endif
 	} else {
-		fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, 0x00);
+		fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, 0x00));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_3ch\tfd=%d\trw\t%s\n", fd, path);
@@ -16827,9 +16847,9 @@ inline void msdos_int_21h_3dh()
 	
 	if(mode < 0x03) {
 		if(msdos_is_device_path(path)) {
-			fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
+			fd = msdos_fd_limit(msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port));
 		} else {
-			fd = msdos_open(path, file_mode[mode].mode, CPU_AL);
+			fd = msdos_fd_limit(msdos_open(path, file_mode[mode].mode, CPU_AL));
 		}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
@@ -17952,7 +17972,7 @@ inline void msdos_int_21h_45h()
 	int fd = msdos_psp_get_file_table(CPU_BX, current_psp);
 	
 	if(fd < process->max_files && file_handler[fd].valid) {
-		int dup_fd = _dup(fd);
+		int dup_fd = msdos_fd_limit(_dup(fd));
 		if(dup_fd != -1) {
 			CPU_AX = dup_fd;
 			msdos_file_handler_dup(dup_fd, fd, current_psp);
@@ -18603,7 +18623,7 @@ inline void msdos_int_21h_5bh()
 		CPU_AX = 0x50;
 		CPU_SET_C_FLAG(1);
 	} else {
-		int fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_EXCL, 0x00);
+		int fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_EXCL, 0x00));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_5bh\tfd=%d\trw\t%s\n", fd, path);
@@ -19446,9 +19466,9 @@ inline void msdos_int_21h_6ch(int lfn)
 				int lpt_port = 0;
 				
 				if(msdos_is_device_path(path)) {
-					fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
+					fd = msdos_fd_limit(msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port));
 				} else {
-					fd = msdos_open(path, file_mode[mode].mode, CPU_BL);
+					fd = msdos_fd_limit(msdos_open(path, file_mode[mode].mode, CPU_BL));
 				}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
@@ -19476,9 +19496,9 @@ inline void msdos_int_21h_6ch(int lfn)
 				int lpt_port = 0;
 				
 				if(msdos_is_device_path(path)) {
-					fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
+					fd = msdos_fd_limit(msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port));
 				} else {
-					fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL);
+					fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL));
 				}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
@@ -19515,7 +19535,7 @@ inline void msdos_int_21h_6ch(int lfn)
 		} else {
 			// file not exists
 			if(CPU_DL & 0x10) {
-				int fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL);
+				int fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
 					fprintf(fp_debug_log, "int21h_6ch\tfd=%d\t%s\t%s\n", fd, file_mode[mode].str, path);
