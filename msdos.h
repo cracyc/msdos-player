@@ -1326,6 +1326,7 @@ static const struct {
 
 typedef struct {
 	UINT16 psp;
+	UINT16 own_psp;	// the PSP it was created with (psp follows int 21h AH=50h)
 	char module_dir[MAX_PATH];
 //#ifdef USE_DEBUGGER
 	char module_path[MAX_PATH];
