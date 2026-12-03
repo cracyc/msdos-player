@@ -1196,6 +1196,16 @@ bool hide_cursor = false;
 
 char devices_to_load[MAX_PATH]= {0};
 
+// -dpmi: a DPMI host (HDPMI32.EXE by default) is started first and goes
+// resident; the command starts when it has terminated and stayed resident
+bool load_dpmi_host = false;
+char dpmi_host_path[MAX_PATH] = {0};	// host file; empty = HDPMI32.EXE
+char dpmi_host_opt[128] = {0};		// its options; empty = the default ones
+int dpmi_host_psp = 0;			// PSP of the host while it starts
+char dpmi_command[MAX_PATH] = {0};	// the command, started after the host
+UINT8 dpmi_command_param[56 + 128];	// its param block, FCBs and command tail
+void msdos_start_dpmi_command(int ret);
+
 #define UPDATE_OPS 16384
 #define REQUEST_HARDWRE_UPDATE() { \
 	update_ops = UPDATE_OPS - 1; \
@@ -4743,6 +4753,7 @@ int main(int argc, char *argv[], char *envp[])
 			ansi_sys = ((buffer[1] & 0x04) != 0);
 			box_line = ((buffer[1] & 0x08) != 0);
 			hide_cursor = ((buffer[1] & 0x10) != 0);
+			load_dpmi_host = ((buffer[1] & 0x20) != 0);
 			if((buffer[2] != 0 || buffer[3] != 0) && (buffer[4] != 0 || buffer[5] != 0)) {
 				buf_width  = buffer[2] | (buffer[3] << 8);
 				buf_height = buffer[4] | (buffer[5] << 8);
@@ -4879,6 +4890,19 @@ int main(int argc, char *argv[], char *envp[])
 				code_page = get_input_code_page();
 			}
 			arg_offset++;
+		} else if(_strnicmp(argv[i], "-dpmi", 5) == 0 && (argv[i][5] == '\0' || argv[i][5] == ':')) {
+			// -dpmi[:FILE[,OPTIONS]]
+			load_dpmi_host = true;
+			if(argv[i][5] == ':') {
+				my_strcpy_s(dpmi_host_path, sizeof(dpmi_host_path), &argv[i][6]);
+				char *comma = my_strchr(dpmi_host_path, ',');
+				if(comma != NULL) {
+					*comma = '\0';
+					// "-dpmi:FILE," starts the host with no options
+					my_snprintf(dpmi_host_opt, sizeof(dpmi_host_opt), " %s", comma + 1);
+				}
+			}
+			arg_offset++;
 		} else if(_strnicmp(argv[i], "-d", 2) == 0) {
 			no_windows = true;
 			arg_offset++;
@@ -4993,6 +5017,17 @@ int main(int argc, char *argv[], char *envp[])
 			break;
 		}
 	}
+	if(load_dpmi_host) {
+		// the host is the DPMI provider, not Windows: programs that see
+		// Windows call its VxDs (MS C 7 the VTD from int 2Fh AX=1684h)
+		no_windows = true;
+		// and it needs XMS or VCPI (as -x)
+		UMB_TOP = EMS_TOP + EMS_SIZE;
+		support_ems = true;
+#ifdef SUPPORT_XMS
+		support_xms = true;
+#endif
+	}
 	if(argc < 2 + arg_offset) {
 #ifdef _WIN64
 	#ifdef HAS_IA32
@@ -5011,7 +5046,8 @@ int main(int argc, char *argv[], char *envp[])
 			"Usage:\n\n"
 			"MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-n[L[,C]]]\n"
 			"      [-s[P1[,P2[,P3[,P4]]]]] [-sd] [-sc] [-pe|pd] [-pj] [-vm|vc] [-vX.XX]\n"
-			"      [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-vt] [-g] [-h] (command) [options]\n"
+			"      [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-vt] [-g] [-h]\n"
+			"      [-dpmi[:(host)[,(options)]]] (command) [options]\n"
 			"\n"
 			"\t-b\tstay busy during keyboard polling\n"
 #ifdef _WIN64
@@ -5049,6 +5085,9 @@ int main(int argc, char *argv[], char *envp[])
 			"\t-vt\ttoggle vt mode, default is on for win10 and above\n"
 			"\t-g\tuse cp437 glyphs for code points 0-31, always enabled in cp437\n"
 			"\t-h\tallow making cursor invisible\n"
+			"\t-dpmi\tstart a DPMI host resident before the command (with -d and -x):\n"
+			"\t\tHDPMI32.EXE -r from the directory of this program or the PATH,\n"
+			"\t\tor -dpmi:(host)[,(options)]; CWSDPMI gets -p\n"
 		);
 		
 		if(!started_from_console) {
@@ -5166,6 +5205,9 @@ int main(int argc, char *argv[], char *envp[])
 					}
 					if(hide_cursor) {
 						flags2 |= 0x10;
+					}
+					if(load_dpmi_host) {
+						flags2 |= 0x20;
 					}
 					fputc(flags, fo);
 					fputc(flags2, fo);
@@ -11221,6 +11263,8 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 	}
 	msdos_stdio_reopen();
 	
+	bool dpmi_host_done = (dpmi_host_psp != 0 && psp_seg == dpmi_host_psp);
+
 	if(current_psp != psp->parent_psp) {
 		memset(current_process, 0, sizeof(process_t));
 	}
@@ -11244,6 +11288,9 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 			my_strupr(module_path);
 		}
 		MySetConsoleTitleA(module_path);
+	}
+	if(dpmi_host_done) {
+		msdos_start_dpmi_command(ret);
 	}
 }
 
@@ -25178,6 +25225,69 @@ void msdos_syscall(unsigned num)
 
 // init
 
+void msdos_start_dpmi_host(const char *command, param_block_t *param)
+{
+	char host[MAX_PATH], tail[128];
+
+	// keep the command and its param block (at WORK_TOP) until the host is resident
+	my_strcpy_s(dpmi_command, sizeof(dpmi_command), command);
+	memcpy(dpmi_command_param, mem + WORK_TOP, sizeof(dpmi_command_param));
+
+	if(dpmi_host_path[0] != '\0') {
+		my_strcpy_s(host, sizeof(host), dpmi_host_path);
+	} else {
+		// HDPMI32.EXE next to msdos.exe, else in the PATH
+		char path[MAX_PATH], *slash;
+		GetModuleFileNameA(NULL, path, MAX_PATH);
+		if((slash = my_strrchr(path, '\\')) != NULL) {
+			strcpy(slash + 1, "HDPMI32.EXE");
+		}
+		my_strcpy_s(host, sizeof(host), (slash != NULL && my_access(path, 0) == 0) ? path : "HDPMI32.EXE");
+	}
+	if(dpmi_host_opt[0] != '\0') {
+		my_strcpy_s(tail, sizeof(tail), dpmi_host_opt);
+	} else {
+		// the switch that keeps the host resident after its first client
+		const char *name = msdos_file_name(host);
+		if(_strnicmp(name, "HDPMI", 5) == 0) {
+			my_strcpy_s(tail, sizeof(tail), " -r");
+		} else if(_strnicmp(name, "CWSDPMI", 7) == 0) {
+			my_strcpy_s(tail, sizeof(tail), " -p");
+		} else {
+			tail[0] = '\0';
+		}
+	}
+	cmd_line_t *cmd_line = (cmd_line_t *)(mem + WORK_TOP + 56);
+	cmd_line->len = (UINT8)strlen(tail);
+	memcpy(cmd_line->cmd, tail, cmd_line->len);
+	cmd_line->cmd[cmd_line->len] = 0x0d;
+	msdos_init_fcb_in_psp((fcb_t *)(mem + WORK_TOP + 24), NULL);
+	msdos_init_fcb_in_psp((fcb_t *)(mem + WORK_TOP + 40), NULL);
+
+	try {
+		if(msdos_process_exec(host, param, 0, true)) {
+			fatalerror("DPMI host '%s' not found\n", host);
+		}
+	} catch(...) {
+		fatalerror("failed to start DPMI host '%s' because of unexpected exeption\n", host);
+	}
+	dpmi_host_psp = current_psp;
+}
+
+void msdos_start_dpmi_command(int ret)
+{
+	// the DPMI host has terminated: the command it was started for starts now
+	dpmi_host_psp = 0;
+	if((ret >> 8) != 3) {
+		fprintf(stderr, "warning: the DPMI host did not stay resident (exit code %d)\n", ret & 0xff);
+	}
+	memcpy(mem + WORK_TOP, dpmi_command_param, sizeof(dpmi_command_param));
+	param_block_t *param = (param_block_t *)(mem + WORK_TOP);
+	if(msdos_process_exec(dpmi_command, param, 0, true)) {
+		fatalerror("'%s' not found\n", dpmi_command);
+	}
+}
+
 int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 {
 	// NOTE: global variables will be automatically initialized to zero in usual C++
@@ -26231,6 +26341,13 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	// load device drivers specified with -ld
 	load_devices(devices_to_load, env_seg);
 	
+	// -dpmi: start the DPMI host; the command starts when it is resident
+	if(load_dpmi_host) {
+		msdos_start_dpmi_host(argv[0], param);
+		retval = 0;
+		return(0);
+	}
+
 	// execute command
 	try {
 		if(msdos_process_exec(argv[0], param, 0, true)) {
