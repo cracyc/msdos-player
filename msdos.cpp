@@ -23084,6 +23084,46 @@ inline void msdos_int_67h_70h()
 	}
 }
 
+#if defined(SUPPORT_VCPI)
+// The physical address of a linear address under the page tables at cr3
+// (two levels, 4 KB pages or 4 MB pages with PSE); false when it is not
+// present or not in the emulated memory.  A VCPI client hands over the
+// linear base of its GDT in its own address space: HDPMI keeps it at
+// FF80xxxxh, which only its page tables map.
+static bool msdos_vcpi_linear_to_physical(UINT32 cr3, UINT32 linear, UINT32 size, UINT32 *physical)
+{
+	UINT32 addr = linear;
+	if(cr3 != 0) {
+		UINT32 pde_addr = (cr3 & 0xfffff000) + ((linear >> 22) << 2);
+		if(pde_addr > MAX_MEM - 4) {
+			return(false);
+		}
+		UINT32 pde = *(UINT32 *)(mem + pde_addr);
+		if(!(pde & 0x01)) {
+			return(false);
+		}
+		if(pde & 0x80) {
+			addr = (pde & 0xffc00000) | (linear & 0x003fffff);
+		} else {
+			UINT32 pte_addr = (pde & 0xfffff000) + (((linear >> 12) & 0x3ff) << 2);
+			if(pte_addr > MAX_MEM - 4) {
+				return(false);
+			}
+			UINT32 pte = *(UINT32 *)(mem + pte_addr);
+			if(!(pte & 0x01)) {
+				return(false);
+			}
+			addr = (pte & 0xfffff000) | (linear & 0x00000fff);
+		}
+	}
+	if(addr > MAX_MEM - size) {
+		return(false);
+	}
+	*physical = addr;
+	return(true);
+}
+#endif
+
 inline void msdos_int_67h_deh()
 {
 #if defined(SUPPORT_VCPI)
@@ -23209,7 +23249,12 @@ inline void msdos_int_67h_deh()
 			CPU_SET_CR0(new_cr0);
 			CPU_SET_CR3(new_cr3);
 
-			*(UINT8 *)(mem + new_gdt_base + (new_tr & 0xfff8) + 5) &= 0xfd;
+			// clear the busy bit of the TSS descriptor, which is in the
+			// client's linear address space (its new cr3), not at mem + base
+			UINT32 tss_desc;
+			if(msdos_vcpi_linear_to_physical(new_cr3, new_gdt_base + (new_tr & 0xfff8) + 5, 1, &tss_desc)) {
+				*(UINT8 *)(mem + tss_desc) &= 0xfd;
+			}
 
 			// Load tables and initialize segment registers
 			CPU_GDTR_LIMIT = new_gdt_limit;
