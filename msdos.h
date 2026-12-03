@@ -328,21 +328,30 @@ drive_param_t drive_params[26] = {0};
 
 // memory
 
+// MAX_MEM is the size of the emulated memory: MAX_MEM_DEFAULT, or what -mem
+// sets (MAX_MEM_MIN to MAX_MEM_LIMIT, the size of mem[])
 #if defined(HAS_I386)
 	#define ADDR_MASK 0xffffffff
-	#define MAX_MEM 0x2000000	/* 32MB */
+	#define MAX_MEM_DEFAULT 0x2000000	/* 32MB */
+	#define MAX_MEM_LIMIT 0x4000000		/* 64MB */
 #elif defined(HAS_I286)
 	#define ADDR_MASK 0xffffff
-	#define MAX_MEM 0x1000000	/* 16MB */
+	#define MAX_MEM_DEFAULT 0x1000000	/* 16MB */
+	#define MAX_MEM_LIMIT 0x1000000		/* 16MB */
 #else
 	#define ADDR_MASK 0xfffff
-	#define MAX_MEM 0x100000	/* 1MB */
+	#define MAX_MEM_DEFAULT 0x100000	/* 1MB */
+	#define MAX_MEM_LIMIT 0x100000		/* 1MB */
 #endif
+#define MAX_MEM_MIN 0x200000			/* 2MB */
+
+UINT32 max_mem = MAX_MEM_DEFAULT;
+#define MAX_MEM max_mem
 
 #if defined(_MSC_VER) && (_MSC_VER > 1200)
 __declspec(align(4096))
 #endif
-UINT8 mem[MAX_MEM + 16]
+UINT8 mem[MAX_MEM_LIMIT + 16]
 #ifdef __GNUC__
 __attribute__ ((aligned(4096)))
 #endif

@@ -4774,6 +4774,14 @@ int main(int argc, char *argv[], char *envp[])
 			int title_len = buffer[16];
 			int name_len = buffer[17];
 			int file_len = buffer[18] | (buffer[19] << 8) | (buffer[20] << 16) | (buffer[21] << 24);
+
+			// converted with -mem: the memory size in MB follows the header
+			if((buffer[1] & 0x40) != 0) {
+				int mb = fgetc(fp);
+				if(mb >= (MAX_MEM_MIN >> 20) && mb <= (MAX_MEM_LIMIT >> 20)) {
+					max_mem = (UINT32)mb << 20;
+				}
+			}
 			
 			// restore devices to load
 			if(devices_len) {
@@ -4893,6 +4901,26 @@ int main(int argc, char *argv[], char *envp[])
 		} else if(_strnicmp(argv[i], "-i", 2) == 0) {
 			ignore_illegal_insn = true;
 			arg_offset++;
+		} else if(_strnicmp(argv[i], "-mem", 4) == 0) {
+			// -mem[N]: N MB of memory (MAX_MEM_MIN to MAX_MEM_LIMIT), -mem alone the most
+			int mb = (MAX_MEM_LIMIT >> 20);
+			if(argv[i][4] != '\0') {
+				char *end = NULL;
+				mb = (int)strtol(&argv[i][4], &end, 10);
+				if(end == &argv[i][4] || *end != '\0') {
+					mb = -1;
+				}
+			}
+			if(MAX_MEM_LIMIT < MAX_MEM_MIN) {
+				fprintf(stderr, "-mem: this CPU core has a fixed %d MB of memory\n", MAX_MEM_LIMIT >> 20);
+				return(EXIT_FAILURE);
+			}
+			if(mb < (MAX_MEM_MIN >> 20) || mb > (MAX_MEM_LIMIT >> 20)) {
+				fprintf(stderr, "-mem: give the memory size in MB, %d to %d (default %d)\n", MAX_MEM_MIN >> 20, MAX_MEM_LIMIT >> 20, MAX_MEM_DEFAULT >> 20);
+				return(EXIT_FAILURE);
+			}
+			max_mem = (UINT32)mb << 20;
+			arg_offset++;
 		} else if(_strnicmp(argv[i], "-m", 2) == 0) {
 			limit_max_memory = true;
 			arg_offset++;
@@ -5009,9 +5037,10 @@ int main(int argc, char *argv[], char *envp[])
 #endif
 		fprintf(stderr,
 			"Usage:\n\n"
-			"MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-n[L[,C]]]\n"
-			"      [-s[P1[,P2[,P3[,P4]]]]] [-sd] [-sc] [-pe|pd] [-pj] [-vm|vc] [-vX.XX]\n"
-			"      [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-vt] [-g] [-h] (command) [options]\n"
+			"MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-mem[N]]\n"
+			"      [-n[L[,C]]] [-s[P1[,P2[,P3[,P4]]]]] [-sd] [-sc] [-pe|pd] [-pj] [-vm|vc]\n"
+			"      [-vX.XX] [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-vt] [-g] [-h]\n"
+			"      (command) [options]\n"
 			"\n"
 			"\t-b\tstay busy during keyboard polling\n"
 #ifdef _WIN64
@@ -5025,6 +5054,8 @@ int main(int argc, char *argv[], char *envp[])
 			"\t-f\tset the limit on number of files process can open\n"
 			"\t-i\tignore invalid instructions\n"
 			"\t-m\trestrict free memory to 0x7FFF paragraphs\n"
+			"\t-mem\tset the memory size: -mem(N) N MB, %d to %d (default %d);\n"
+			"\t\t-mem alone %d MB\n"
 			"\t-n\tcreate a new buffer (25 lines, 80 columns by default)\n"
 			"\t-s\tenable serial I/O and set host's COM port numbers\n"
 			"\t-sd\tenable DTR/DSR flow control\n"
@@ -5049,6 +5080,8 @@ int main(int argc, char *argv[], char *envp[])
 			"\t-vt\ttoggle vt mode, default is on for win10 and above\n"
 			"\t-g\tuse cp437 glyphs for code points 0-31, always enabled in cp437\n"
 			"\t-h\tallow making cursor invisible\n"
+			,
+			MAX_MEM_MIN >> 20, MAX_MEM_LIMIT >> 20, MAX_MEM_DEFAULT >> 20, MAX_MEM_LIMIT >> 20
 		);
 		
 		if(!started_from_console) {
@@ -5167,6 +5200,9 @@ int main(int argc, char *argv[], char *envp[])
 					if(hide_cursor) {
 						flags2 |= 0x10;
 					}
+					if(max_mem != MAX_MEM_DEFAULT) {
+						flags2 |= 0x40;	// the memory size in MB follows the header
+					}
 					fputc(flags, fo);
 					fputc(flags2, fo);
 					fputc((buf_width  >> 0) & 0xff, fo);
@@ -5202,6 +5238,9 @@ int main(int argc, char *argv[], char *envp[])
 					fputc((file_size >>  8) & 0xff, fo);
 					fputc((file_size >> 16) & 0xff, fo);
 					fputc((file_size >> 24) & 0xff, fo);
+					if((flags2 & 0x40) != 0) {
+						fputc(max_mem >> 20, fo);
+					}
 					
 					if(devices_len) {
 						fwrite(devices_to_load, devices_len, 1, fo);
@@ -25194,7 +25233,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 		MEMORY_END = MDA_VRAM_TOP;
 	}
 #if 0
-	memset(mem, 0, sizeof(mem));
+	memset(mem, 0, MAX_MEM + 16);
 #endif
 	// NLS stuff (this should be done first for msdos_strupr)
 	msdos_nls_tables_init();
