@@ -43,9 +43,9 @@ In this case, "COMMAND.COM /C vz.bat readme.doc" will be executed.
 
 Usage:
 
-MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-n[L[,C]]]
-      [-s[P1[,P2[,P3[,P4]]]]] [-sd] [-sc] [-pe|pd] [-pj] [-vm|vc] [-vX.XX]
-      [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-h] (command) [options]
+MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-mem[N]]
+      [-n[L[,C]]] [-s[P1[,P2[,P3[,P4]]]]] [-sd] [-sc] [-pe|pd] [-pj] [-vm|vc]
+      [-vX.XX] [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-h] (command) [options]
 
 	-b	stay busy during keyboard polling
 	-c	convert command file to 32bit or 64bit execution file
@@ -55,6 +55,7 @@ MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-n[L[,C]]]
 	-f	set the limit on number of files process can open
 	-i	ignore invalid instructions
 	-m	restrict free memory to 0x7FFF paragraphs
+	-mem<N>	set the memory size to N MB, 2 to 64 (default 32; -mem alone: 64)
 	-n	create a new buffer (25 lines, 80 columns by default)
 	-s	enable serial I/O and set host's COM port numbers
 	-sd	enable DTR/DSR flow control
@@ -81,6 +82,13 @@ EDIT.COM does not work correctly when a free memory space is large.
 Please specify the option '-m' to restrict free memory to 0x7FFF paragraphs.
 
 	> msdos -m edit.com
+
+The 32bit versions emulate 32MB of memory (1MB of conventional memory and 31MB
+of extended memory, for XMS, VCPI and DPMI hosts).  Programs that need more,
+e.g. DJGPP's GCC 14 under HDPMI (CC1.EXE is 37MB), can have up to 64MB with
+the option '-mem<N>' (N in MB, 2 to 64), or '-mem' alone for 64MB.
+
+	> msdos -mem64 command.com
 
 "Windows Enhanced Mode Installation Check" API (INT 2FH, AX=1600H) and
 "Identify Windows Version and Type" API (INT 2FH, AX=160AH) return the Windows
