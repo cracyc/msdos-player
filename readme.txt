@@ -1181,13 +1181,13 @@ CALL FAR XMS
 	8EH	XMS 3.0 - Get Extended EMB Handle Information
 	8FH	XMS 3.0 - Reallocate Any Extended Memory Block
 
-CALL FAR VTDÅiVirtual Timer Device VxD)
+CALL FAR VTD (Virtual Timer Device VxD)
 
 	0000H	VTD - Get Version
 	0100H	VTD - Get Current System Time in ms
 	0101H	VTD - Get Current VM Time in ms
 
-CALL FAR SHELLÅiWindows Shell VxD)
+CALL FAR SHELL (Windows Shell VxD)
 
 	0000H	SHELL - Get Version
 	0003H	SHELL - Message Box

@@ -386,9 +386,9 @@ MOV_CdRd(void)
 				if (src & 0xfffff800) {
 					EXCEPTION(GP_EXCEPTION, 0);
 				}
-				if ((src & ~reg) != CPU_CR4_DE) { // XXX: debug extentionは警告しない
-					ia32_warning("MOV_CdRd: CR4 <- 0x%08x", src);
-				}
+				//if ((src & ~reg) != CPU_CR4_DE) { // XXX: debug extentionは警告しない
+				//	ia32_warning("MOV_CdRd: CR4 <- 0x%08x", src);
+				//}
 			}
 
 			reg = CPU_CR4;
@@ -1229,10 +1229,6 @@ MOV_RdTd(void)
 void
 SYSENTER(void)
 {
-	// SEPなしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature & CPU_FEATURE_SEP)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
 	// プロテクトモードチェック
 	if (!CPU_STAT_PM) {
 		EXCEPTION(GP_EXCEPTION, 0);
@@ -1258,10 +1254,6 @@ SYSENTER(void)
 void
 SYSEXIT(void)
 {
-	// SEPなしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature & CPU_FEATURE_SEP)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
 	// プロテクトモードチェック
 	if (!CPU_STAT_PM) {
 		EXCEPTION(GP_EXCEPTION, 0);

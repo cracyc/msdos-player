@@ -48,10 +48,7 @@
 
 static INLINE void
 SSE4_2_check_NM_EXCEPTION(){
-	// SSE4.2なしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSE4_2)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
+	/* CPUID availability is handled by insttable_set_cpu_features(). */
 	// エミュレーションならUD(無効オペコード例外)を発生させる
 	if(CPU_CR0 & CPU_CR0_EM){
 		EXCEPTION(UD_EXCEPTION, 0);
@@ -431,45 +428,7 @@ void SSE4_2_CRC32_Gy_Eb(void)
 
 void SSE4_2_CRC32_Gy_Eb_16(void)
 {
-	int i;
-
-	UINT32 op;
-
-	UINT32* out;
-	UINT32 madr, tmp, src;
-
-	tmp = 0;
-
-	GET_MODRM_PCBYTE((op));
-
-	if (op >= 0xc0)
-	{
-		CPU_WORKCLOCK(21);
-		src = *(reg8_b20[op]);
-	}
-	else
-	{
-		CPU_WORKCLOCK(24);
-		madr = calc_ea_dst(op);
-		src = cpu_vmemoryread_b(CPU_INST_SEGREG_INDEX, madr);
-	}
-	out = (UINT32*)CPU_REG16_B53(op);
-	tmp = *out;
-
-	tmp ^= src;
-	for (i = 0; i < 8; i++)
-	{
-		if (tmp & 1)
-		{
-			tmp = (tmp >> 1) ^ 0x82f63b78;
-		}
-		else
-		{
-			tmp = (tmp >> 1);
-		}
-	}
-	*out = (UINT32)tmp;
-	TRACEOUT(("SSE4_2_CRC32_Gy_Eb"));
+	SSE4_2_CRC32_Gy_Eb();
 }
 
 void SSE4_2_CRC32_Gy_Ev(void)
@@ -536,9 +495,9 @@ void SSE4_2_CRC32_Gy_Ev_16(void)
 	{
 		CPU_WORKCLOCK(24);
 		madr = calc_ea_dst(op);
-		src = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
+		src = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
 	}
-	out = (UINT32*)CPU_REG16_B53(op);
+	out = CPU_REG32_B53(op);
 	tmp = *out;
 
 	for (j = 0; j < 2; j++)
@@ -569,11 +528,6 @@ void SSE4_2_POPCNT_16(void)
 	UINT16 *out;
 	UINT32 madr,tmp,src;
 
-	if (!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_POPCNT)) {
-		EXCEPTION(UD_EXCEPTION, 0);
-		return;
-	}
-
 	tmp = 0;
 
 	GET_MODRM_PCBYTE((op));
@@ -599,6 +553,7 @@ void SSE4_2_POPCNT_16(void)
 	CPU_FLAG &=  ~Z_FLAG;
 	CPU_FLAG &=  ~S_FLAG;
 	CPU_FLAG &=  ~O_FLAG;
+	CPU_OV = 0;
 	CPU_FLAG &=  ~A_FLAG;
 	CPU_FLAG &=  ~P_FLAG;
 	if (tmp == 0){CPU_FLAG |=  Z_FLAG;}
@@ -612,11 +567,6 @@ void SSE4_2_POPCNT_32(void)
 
 	UINT32 *out;
 	UINT32 madr,tmp,src;
-	
-	if(!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_POPCNT)){
-		EXCEPTION(UD_EXCEPTION, 0);
-		return;
-	}
 
 	tmp = 0;
 
@@ -643,6 +593,7 @@ void SSE4_2_POPCNT_32(void)
 	CPU_FLAG &=  ~Z_FLAG;
 	CPU_FLAG &=  ~S_FLAG;
 	CPU_FLAG &=  ~O_FLAG;
+	CPU_OV = 0;
 	CPU_FLAG &=  ~A_FLAG;
 	CPU_FLAG &=  ~P_FLAG;
 	if (tmp == 0){CPU_FLAG |=  Z_FLAG;}

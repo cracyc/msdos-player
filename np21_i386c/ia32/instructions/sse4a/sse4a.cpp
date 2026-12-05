@@ -48,9 +48,7 @@
 
 static INLINE void
 SSE4a_check_NM_EXCEPTION(){
-	if(!(i386cpuid.cpu_feature_ex_ecx & CPU_FEATURE_EX_ECX_SSE4A)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
+	/* CPUID feature availability is checked by the instruction table. */
 	if(CPU_CR0 & CPU_CR0_EM){
 		EXCEPTION(UD_EXCEPTION, 0);
 	}
@@ -229,33 +227,59 @@ void SSE4a_INSERTQxmm(void)
 
 	TRACEOUT(("SSE4a_INSERTQxmm"));
 }
+static INLINE UINT64 SSE4a_extractq(UINT64 value, UINT32 length, UINT32 index)
+{
+	UINT64 mask;
+
+	length &= 63;
+	index &= 63;
+	// A field length of zero represents 64 bits.
+	mask = length ? (((UINT64)1 << length) - 1) : ~(UINT64)0;
+	return (value >> index) & mask;
+}
+
 void SSE4a_EXTRQimm(void)
 {
-	UINT32 op2, op3;
-	UINT64 data2buf[2];
-	UINT64* data1, * data2;
-	UINT64 bitrangedx;
+	UINT32 op, op2, op3;
+	UINT idx;
 
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+	// 66 0F 78 /0 ib ib: ModR/M.r/m selects the destination XMM register.
+	GET_MODRM_PCBYTE((op));
+	if ((op & 0xf8) != 0xc0) {
+		EXCEPTION(UD_EXCEPTION, 0);
+		return;
+	}
+	SSE4a_check_NM_EXCEPTION();
+	SSE4a_setTag();
+	CPU_SSE4AWORKCLOCK;
+	idx = op & 7;
 	GET_PCBYTE((op2));
 	GET_PCBYTE((op3));
-	bitrangedx = ((op2 & 63) == 0) ? ((UINT64)0xffffffffffffffff) : ((UINT64)((((SINT64)1) << (op2 & 63)) - ((SINT64)1)));
-	data1[0] = (data1[0] & (~(bitrangedx))) | ((data1[0] >> (op3 & 63)) & bitrangedx);
+	FPU_STAT.xmm_reg[idx].ul64[0] = SSE4a_extractq(FPU_STAT.xmm_reg[idx].ul64[0], op2, op3);
 
 	TRACEOUT(("SSE4a_EXTRQimm"));
 }
 void SSE4a_EXTRQxmm(void)
 {
-	UINT32 op2, op3;
-	UINT64 data2buf[2];
-	UINT64* data1, * data2;
-	UINT64 bitrangedx;
+	UINT32 op, op2, op3;
+	UINT idx, sub;
+	UINT64 control;
 
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
-	op2 = ((data2[0] >> (8 * 0)) & 63);
-	op3 = ((data2[0] >> (8 * 1)) & 63);
-	bitrangedx = ((op2 & 63) == 0) ? ((UINT64)0xffffffffffffffff) : ((UINT64)((((SINT64)1) << (op2 & 63)) - ((SINT64)1)));
-	data1[0] = (data1[0] & (~(bitrangedx))) | ((data1[0] >> (op3 & 63)) & bitrangedx);
+	// 66 0F 79 /r: both operands must be XMM registers.
+	GET_MODRM_PCBYTE((op));
+	if (op < 0xc0) {
+		EXCEPTION(UD_EXCEPTION, 0);
+		return;
+	}
+	SSE4a_check_NM_EXCEPTION();
+	SSE4a_setTag();
+	CPU_SSE4AWORKCLOCK;
+	idx = (op >> 3) & 7;
+	sub = op & 7;
+	control = FPU_STAT.xmm_reg[sub].ul64[0];
+	op2 = (UINT32)(control & 63);
+	op3 = (UINT32)((control >> 8) & 63);
+	FPU_STAT.xmm_reg[idx].ul64[0] = SSE4a_extractq(FPU_STAT.xmm_reg[idx].ul64[0], op2, op3);
 
 	TRACEOUT(("SSE4a_EXTRQxmm"));
 }

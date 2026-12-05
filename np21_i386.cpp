@@ -59,7 +59,10 @@ int CPU_DISASSEMBLE(UINT8 *oprom, offs_t eip, bool is_ia32, char *buffer, size_t
 }
 #endif
 
-#include "np21_i386c/cpucore.h"
+#include "np21_i386c/ia32/cpu.h"
+#if defined(SUPPORT_MOVSP_IRQ_DELAY)
+#include "np21_i386c/ia32/inst_table.h"
+#endif
 #include "np21_i386c/ia32/ia32.mcr"
 #include "np21_i386c/ia32/ctrlxfer.h"
 #include "np21_i386c/ia32/instructions/ctrl_trans.h"
@@ -302,6 +305,9 @@ inline void CPU_IRQ_LINE(BOOL state)
 void CPU_INIT()
 {
 	CPU_INITIALIZE();
+#if defined(SUPPORT_MOVSP_IRQ_DELAY)
+	insttable_set_movsp_irq_delay(1);
+#endif
 	CPU_ADRSMASK = ~0;
 //	CPU_ADRSMASK = ~(1 << 20);
 	irq_pending = false;

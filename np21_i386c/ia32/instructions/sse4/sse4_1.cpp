@@ -47,10 +47,7 @@
 
 static INLINE void
 SSE4_1_check_NM_EXCEPTION(){
-	// SSE4.1なしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSE4_1)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
+	/* CPUID availability is handled by insttable_set_cpu_features(). */
 	// エミュレーションならUD(無効オペコード例外)を発生させる
 	if(CPU_CR0 & CPU_CR0_EM){
 		EXCEPTION(UD_EXCEPTION, 0);
@@ -933,25 +930,39 @@ void SSE4_1_DPPD(void)
 void SSE4_1_MPSADBW(void)
 {
 	int i;
-
-	UINT8 data2buf[8];
-	UINT8 *data1, *data2;
-	SINT32 tmpsinedcalcb[11];
-	SINT32 tmpsinedcalc;
 	UINT32 op;
-	SSE_PART_GETDATA1DATA2_PD((double**)(&data1), (double**)(&data2), (double*)data2buf);
+	UINT idx, sub;
+	UINT offset1, offset2;
+	XMM_REG data2buf, result;
+	const UINT8 *data1, *data2;
 
+	SSE4_1_check_NM_EXCEPTION();
+	SSE4_1_setTag();
+	CPU_SSSE3WORKCLOCK;
 	GET_MODRM_PCBYTE((op));
-	for(i=0;i<11;i++){
-		tmpsinedcalcb[i] = data1[((op >> 2) & 1)*4 + i];
+	idx = (op >> 3) & 7;
+	sub = op & 7;
+	data1 = FPU_STAT.xmm_reg[idx].ul8;
+	if (op >= 0xc0) {
+		data2 = FPU_STAT.xmm_reg[sub].ul8;
+	} else {
+		UINT32 maddr = calc_ea_dst(op);
+		data2buf.ul64[0] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr);
+		data2buf.ul64[1] = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, maddr + 8);
+		data2 = data2buf.ul8;
 	}
+	GET_MODRM_PCBYTE((op));
+	offset1 = (op & 4);
+	offset2 = (op & 3) * 4;
+	/* Keep both inputs unchanged until all eight results are computed. */
 	for(i=0;i<8;i++){
-		tmpsinedcalc  = abs(tmpsinedcalcb[i+0]-data2[(op & 3) * 4 + 0]);
-		tmpsinedcalc += abs(tmpsinedcalcb[i+1]-data2[(op & 3) * 4 + 1]);
-		tmpsinedcalc += abs(tmpsinedcalcb[i+2]-data2[(op & 3) * 4 + 2]);
-		tmpsinedcalc += abs(tmpsinedcalcb[i+3]-data2[(op & 3) * 4 + 3]);
-		*((UINT16*)(data1[2 * i])) = tmpsinedcalc;
+		result.ul16[i] = (UINT16)(
+			abs(data1[offset1+i+0] - data2[offset2+0]) +
+			abs(data1[offset1+i+1] - data2[offset2+1]) +
+			abs(data1[offset1+i+2] - data2[offset2+2]) +
+			abs(data1[offset1+i+3] - data2[offset2+3]));
 	}
+	FPU_STAT.xmm_reg[idx] = result;
 	TRACEOUT(("SSE4_1_MPSADBW"));
 }
 

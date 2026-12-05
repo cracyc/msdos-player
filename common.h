@@ -40,6 +40,7 @@
 #include <tlhelp32.h>
 #include <setupapi.h>
 #include <winsock.h>
+#include <signal.h>
 #ifndef _MSC_VC6
 #include <intrin.h>
 #include <psapi.h>

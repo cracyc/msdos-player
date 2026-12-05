@@ -1628,21 +1628,37 @@ SF_ESC2(void)
 		/* Fxxx ST(0), ST(i) */
 		switch (idx) {
 		case 0: /* FCMOVB */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC2: FCMOVB"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVB(FPU_STAT_TOP,FPU_ST(sub));
 			break;
 		case 1: /* FCMOVE */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC2: FCMOVE"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVE(FPU_STAT_TOP,FPU_ST(sub));
 			break;
 		case 2: /* FCMOVBE */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC2: FCMOVBE"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVBE(FPU_STAT_TOP,FPU_ST(sub));
 			break;
 		case 3: /* FCMOVU */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC2: FCMOVU"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVU(FPU_STAT_TOP,FPU_ST(sub));
@@ -1694,21 +1710,37 @@ SF_ESC3(void)
 		/* Fxxx ST(0), ST(i) */
 		switch (idx) {
 		case 0: /* FCMOVNB */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC3: FCMOVNB"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVNB(FPU_STAT_TOP,FPU_ST(sub));
 			break;
 		case 1: /* FCMOVNE */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC3: FCMOVNE"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVNE(FPU_STAT_TOP,FPU_ST(sub));
 			break;
 		case 2: /* FCMOVNBE */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC3: FCMOVNBE"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVNBE(FPU_STAT_TOP,FPU_ST(sub));
 			break;
 		case 3: /* FCMOVNU */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC3: FCMOVNU"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCMOVNU(FPU_STAT_TOP,FPU_ST(sub));
@@ -1739,11 +1771,19 @@ SF_ESC3(void)
 			}
 			break;
 		case 5: /* FUCOMI */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC3: FUCOMI"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FUCOMI(FPU_STAT_TOP,FPU_ST(sub));
 			break;
 		case 6: /* FCOMI */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC3: FCOMI"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
 			FPU_FCOMI(FPU_STAT_TOP,FPU_ST(sub));
@@ -2097,11 +2137,19 @@ SF_ESC7(void)
 			}
 			break;
 		case 5: /* FUCOMIP */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC7: FUCOMIP"));
 			FPU_FUCOMI(FPU_STAT_TOP,FPU_ST(sub));
 			FPU_pop();
 			break;
 		case 6: /* FCOMIP */
+			if (!(i386cpuid.cpu_feature & CPU_FEATURE_CMOV)) {
+				EXCEPTION(UD_EXCEPTION, 0);
+				return;
+			}
 			TRACEOUT(("ESC7: FCOMIP"));
 			FPU_FCOMI(FPU_STAT_TOP,FPU_ST(sub));
 			FPU_pop();

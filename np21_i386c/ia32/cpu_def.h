@@ -62,5 +62,6 @@
 //#define USE_CLOCK
 //#define IA32_INSTRUCTION_TRACE
 #define IA32_REBOOT_ON_PANIC
+//#define SUPPORT_MOVSP_IRQ_DELAY
 
 #endif	/* !IA32_CPU_CPU_DEF_H__ */
