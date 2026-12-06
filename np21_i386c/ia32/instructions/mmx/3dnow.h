@@ -57,7 +57,7 @@ enum{
 	AMD3DNOW_SUFFIX_PSWAPD = 0xBB,
 };
 	
-void AMD3DNOW_F0(void);
+void AMD3DNOW_0F(void);
 
 void AMD3DNOW_FEMMS(void);
 

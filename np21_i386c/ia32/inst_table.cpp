@@ -1450,6 +1450,7 @@ void (*insttable_1byte_repfunc[2][256])(int reptype) = {
 	},
 };
 
+/* Keep insttable_set_cpu_features() in sync when adding feature-dependent entries. */
 void (*insttable_2byte[2][256])(void) = {
 	/* 16bit */
 	{
@@ -1468,7 +1469,7 @@ void (*insttable_2byte[2][256])(void) = {
 		undef_op,
 		AMD3DNOW_PREFETCH,
 		AMD3DNOW_FEMMS,
-		undef_op,
+		AMD3DNOW_0F,
 
 		SSE_MOVUPSmem2xmm,		/* 10 */
 		SSE_MOVUPSxmm2mem,
@@ -1708,7 +1709,7 @@ void (*insttable_2byte[2][256])(void) = {
 		SSE_PMAXSW,
 		MMX_PXOR,
 
-		AMD3DNOW_F0,		/* F0 */
+		undef_op,		/* F0 */
 		MMX_PSLLW,
 		MMX_PSLLD,
 		MMX_PSLLQ,
@@ -1743,7 +1744,7 @@ void (*insttable_2byte[2][256])(void) = {
 		undef_op,
 		AMD3DNOW_PREFETCH,
 		AMD3DNOW_FEMMS,
-		undef_op,
+		AMD3DNOW_0F,
 
 		SSE_MOVUPSmem2xmm,		/* 10 */
 		SSE_MOVUPSxmm2mem,
@@ -1983,7 +1984,7 @@ void (*insttable_2byte[2][256])(void) = {
 		SSE_PMAXSW,
 		MMX_PXOR,
 
-		AMD3DNOW_F0,		/* F0 */
+		undef_op,		/* F0 */
 		MMX_PSLLW,
 		MMX_PSLLD,
 		MMX_PSLLQ,
@@ -2550,6 +2551,17 @@ void (*insttable_2byteF20F_32[256])(void) = {
 	NULL,
 };
 
+/* POPCNT uses F3 as a mandatory prefix, but 66 still selects operand size. */
+static void
+POPCNT_opsize(void)
+{
+	if (CPU_INST_OP32) {
+		SSE4_2_POPCNT_32();
+	} else {
+		SSE4_2_POPCNT_16();
+	}
+}
+
 void (*insttable_2byteF30F_32[256])(void) = {
 	NULL,		/* 00 */
 	NULL,
@@ -2746,7 +2758,7 @@ void (*insttable_2byteF30F_32[256])(void) = {
 	NULL,
 	NULL,
 	NULL,
-	NULL,		/* B8 */
+	POPCNT_opsize,		/* B8 */
 	NULL,
 	NULL,
 	NULL,
@@ -4045,7 +4057,7 @@ void (*insttable_3byteF20F38_32[256])(void) = {
 	NULL,
 	NULL,
 	NULL,
-	SSE4_2_POPCNT_32,		/* B8 */
+	NULL,		/* B8 */
 	NULL,
 	NULL,
 	NULL,
@@ -4305,7 +4317,7 @@ void (*insttable_3byteF20F38_16[256])(void) = {
 	NULL,
 	NULL,
 	NULL,
-	SSE4_2_POPCNT_16,		/* B8 */
+	NULL,		/* B8 */
 	NULL,
 	NULL,
 	NULL,
@@ -4379,6 +4391,18 @@ void (*insttable_3byteF20F38_16[256])(void) = {
 	NULL
 };
 
+
+#if defined(SUPPORT_MOVSP_IRQ_DELAY)
+void
+insttable_set_movsp_irq_delay(UINT8 enable)
+{
+	insttable_1byte[0][0x89] = enable ? MOV_EwGw_irqdelay : MOV_EwGw;
+	insttable_1byte[0][0x8b] = enable ? MOV_GwEw_irqdelay : MOV_GwEw;
+	insttable_1byte[0][0x8c] = enable ? MOV_EwSw_irqdelay : MOV_EwSw;
+	insttable_1byte[0][0xc7] = enable ? MOV_EwIw_irqdelay : MOV_EwIw;
+	insttable_1byte[0][0xbc] = enable ? MOV_SPIw_irqdelay : MOV_SPIw;
+}
+#endif
 
 
 /*
@@ -4704,3 +4728,458 @@ void (CPUCALL* insttable_G9[])(UINT32) = {
 	undef_op2,
 	undef_op2,
 };
+
+/* Apply the effective CPUID features outside the instruction execution loop. */
+void
+insttable_set_cpu_features(void)
+{
+	static void (*const cmov[2][16])(void) = {
+		{
+			CMOVO_GwEw, CMOVNO_GwEw, CMOVC_GwEw, CMOVNC_GwEw,
+			CMOVZ_GwEw, CMOVNZ_GwEw, CMOVNA_GwEw, CMOVA_GwEw,
+			CMOVS_GwEw, CMOVNS_GwEw, CMOVP_GwEw, CMOVNP_GwEw,
+			CMOVL_GwEw, CMOVNL_GwEw, CMOVLE_GwEw, CMOVNLE_GwEw,
+		},
+		{
+			CMOVO_GdEd, CMOVNO_GdEd, CMOVC_GdEd, CMOVNC_GdEd,
+			CMOVZ_GdEd, CMOVNZ_GdEd, CMOVNA_GdEd, CMOVA_GdEd,
+			CMOVS_GdEd, CMOVNS_GdEd, CMOVP_GdEd, CMOVNP_GdEd,
+			CMOVL_GdEd, CMOVNL_GdEd, CMOVLE_GdEd, CMOVNLE_GdEd,
+		},
+	};
+	const UINT32 features = i386cpuid.cpu_feature;
+	const UINT32 features_ex = i386cpuid.cpu_feature_ex;
+	const UINT32 features_ecx = i386cpuid.cpu_feature_ecx;
+	const int has_486 = (i386cpuid.cpu_family >= CPU_I486DX_FAMILY);
+	const int has_mmx = (features & CPU_FEATURE_MMX) != 0;
+	const int has_3dnow = has_mmx && (features_ex & CPU_FEATURE_EX_3DNOW);
+	const int has_sse = (features & CPU_FEATURE_SSE) != 0;
+	const int has_mmxext = has_sse || (features_ex & CPU_FEATURE_EX_MMXEXT);
+	const int has_sse2 = (features & CPU_FEATURE_SSE2) != 0;
+	const int has_sse3 = (features_ecx & CPU_FEATURE_ECX_SSE3) != 0;
+	const int has_sse4a = (i386cpuid.cpu_feature_ex_ecx & CPU_FEATURE_EX_ECX_SSE4A) != 0;
+	const int has_ssse3 = (features_ecx & CPU_FEATURE_ECX_SSSE3) != 0;
+	const int has_sse41 = (features_ecx & CPU_FEATURE_ECX_SSE4_1) != 0;
+	const int has_sse42 = (features_ecx & CPU_FEATURE_ECX_SSE4_2) != 0;
+	const int has_popcnt = (features_ecx & CPU_FEATURE_ECX_POPCNT) != 0;
+	UINT i, j;
+	for (i = 0; i < 2; i++) {
+		for (j = 0; j < 16; j++) {
+			insttable_2byte[i][0x40 + j] = (features & CPU_FEATURE_CMOV) ? cmov[i][j] : undef_op;
+		}
+		insttable_2byte[i][0x31] = (features & CPU_FEATURE_TSC) ? RDTSC : undef_op;
+		insttable_2byte[i][0x34] = (features & CPU_FEATURE_SEP) ? SYSENTER : undef_op;
+		insttable_2byte[i][0x35] = (features & CPU_FEATURE_SEP) ? SYSEXIT : undef_op;
+	}
+	insttable_G9[1] = (features & CPU_FEATURE_CX8) ? CMPXCHG8B : undef_op2;
+
+#define SET_OP(table, op, handler, enabled) \
+	((table)[(op)] = (enabled) ? (handler) : undef_op)
+#define SET_BOTH(op, handler, enabled) do { \
+	SET_OP(insttable_2byte[0], op, handler, enabled); \
+	SET_OP(insttable_2byte[1], op, handler, enabled); \
+} while (0)
+
+	/* 486 instructions, including the existing early CMPXCHG encodings. */
+	SET_BOTH(0x08, INVD, has_486);
+	SET_BOTH(0x09, WBINVD, has_486);
+	SET_BOTH(0xa6, CMPXCHG_EbGb, has_486);
+	SET_BOTH(0xb0, CMPXCHG_EbGb, has_486);
+	SET_BOTH(0xc0, XADD_EbGb, has_486);
+	SET_BOTH(0xc8, BSWAP_EAX, has_486);
+	SET_BOTH(0xc9, BSWAP_ECX, has_486);
+	SET_BOTH(0xca, BSWAP_EDX, has_486);
+	SET_BOTH(0xcb, BSWAP_EBX, has_486);
+	SET_BOTH(0xcc, BSWAP_ESP, has_486);
+	SET_BOTH(0xcd, BSWAP_EBP, has_486);
+	SET_BOTH(0xce, BSWAP_ESI, has_486);
+	SET_BOTH(0xcf, BSWAP_EDI, has_486);
+	SET_OP(insttable_2byte[0], 0xa7, CMPXCHG_EwGw, has_486);
+	SET_OP(insttable_2byte[1], 0xa7, CMPXCHG_EdGd, has_486);
+	SET_OP(insttable_2byte[0], 0xb1, CMPXCHG_EwGw, has_486);
+	SET_OP(insttable_2byte[1], 0xb1, CMPXCHG_EdGd, has_486);
+	SET_OP(insttable_2byte[0], 0xc1, XADD_EwGw, has_486);
+	SET_OP(insttable_2byte[1], 0xc1, XADD_EdGd, has_486);
+	insttable_G7[7] = has_486 ? INVLPG : undef_op2;
+
+	/* MMX and 3DNow! availability; keep the existing suffix decoder. */
+	SET_BOTH(0x60, MMX_PUNPCKLBW, has_mmx);
+	SET_BOTH(0x61, MMX_PUNPCKLWD, has_mmx);
+	SET_BOTH(0x62, MMX_PUNPCKLDQ, has_mmx);
+	SET_BOTH(0x63, MMX_PACKSSWB, has_mmx);
+	SET_BOTH(0x64, MMX_PCMPGTB, has_mmx);
+	SET_BOTH(0x65, MMX_PCMPGTW, has_mmx);
+	SET_BOTH(0x66, MMX_PCMPGTD, has_mmx);
+	SET_BOTH(0x67, MMX_PACKUSWB, has_mmx);
+	SET_BOTH(0x68, MMX_PUNPCKHBW, has_mmx);
+	SET_BOTH(0x69, MMX_PUNPCKHWD, has_mmx);
+	SET_BOTH(0x6a, MMX_PUNPCKHDQ, has_mmx);
+	SET_BOTH(0x6b, MMX_PACKSSDW, has_mmx);
+	SET_BOTH(0x6e, MMX_MOVD_mm_rm32, has_mmx);
+	SET_BOTH(0x6f, MMX_MOVQ_mm_mmm64, has_mmx);
+	SET_BOTH(0x71, MMX_PSxxW_imm8, has_mmx);
+	SET_BOTH(0x72, MMX_PSxxD_imm8, has_mmx);
+	SET_BOTH(0x73, MMX_PSxxQ_imm8, has_mmx);
+	SET_BOTH(0x74, MMX_PCMPEQB, has_mmx);
+	SET_BOTH(0x75, MMX_PCMPEQW, has_mmx);
+	SET_BOTH(0x76, MMX_PCMPEQD, has_mmx);
+	SET_BOTH(0x77, MMX_EMMS, has_mmx);
+	SET_BOTH(0x7e, MMX_MOVD_rm32_mm, has_mmx);
+	SET_BOTH(0x7f, MMX_MOVQ_mmm64_mm, has_mmx);
+	SET_BOTH(0xd1, MMX_PSRLW, has_mmx);
+	SET_BOTH(0xd2, MMX_PSRLD, has_mmx);
+	SET_BOTH(0xd3, MMX_PSRLQ, has_mmx);
+	SET_BOTH(0xd5, MMX_PMULLW, has_mmx);
+	SET_BOTH(0xd8, MMX_PSUBUSB, has_mmx);
+	SET_BOTH(0xd9, MMX_PSUBUSW, has_mmx);
+	SET_BOTH(0xdb, MMX_PAND, has_mmx);
+	SET_BOTH(0xdc, MMX_PADDUSB, has_mmx);
+	SET_BOTH(0xdd, MMX_PADDUSW, has_mmx);
+	SET_BOTH(0xdf, MMX_PANDN, has_mmx);
+	SET_BOTH(0xe1, MMX_PSRAW, has_mmx);
+	SET_BOTH(0xe2, MMX_PSRAD, has_mmx);
+	SET_BOTH(0xe5, MMX_PMULHW, has_mmx);
+	SET_BOTH(0xe8, MMX_PSUBSB, has_mmx);
+	SET_BOTH(0xe9, MMX_PSUBSW, has_mmx);
+	SET_BOTH(0xeb, MMX_POR, has_mmx);
+	SET_BOTH(0xec, MMX_PADDSB, has_mmx);
+	SET_BOTH(0xed, MMX_PADDSW, has_mmx);
+	SET_BOTH(0xef, MMX_PXOR, has_mmx);
+	SET_BOTH(0xf1, MMX_PSLLW, has_mmx);
+	SET_BOTH(0xf2, MMX_PSLLD, has_mmx);
+	SET_BOTH(0xf3, MMX_PSLLQ, has_mmx);
+	SET_BOTH(0xf5, MMX_PMADDWD, has_mmx);
+	SET_BOTH(0xf8, MMX_PSUBB, has_mmx);
+	SET_BOTH(0xf9, MMX_PSUBW, has_mmx);
+	SET_BOTH(0xfa, MMX_PSUBD, has_mmx);
+	SET_BOTH(0xfc, MMX_PADDB, has_mmx);
+	SET_BOTH(0xfd, MMX_PADDW, has_mmx);
+	SET_BOTH(0xfe, MMX_PADDD, has_mmx);
+	SET_BOTH(0x0d, AMD3DNOW_PREFETCH, has_3dnow);
+	SET_BOTH(0x0e, AMD3DNOW_FEMMS, has_3dnow);
+	SET_BOTH(0x0f, AMD3DNOW_0F, has_3dnow);
+
+	/* The original Athlon supports the MMX subset of SSE, not XMM SSE. */
+	SET_BOTH(0x10, SSE_MOVUPSmem2xmm, has_sse);
+	SET_BOTH(0x11, SSE_MOVUPSxmm2mem, has_sse);
+	SET_BOTH(0x12, SSE_MOVLPSmem2xmm, has_sse);
+	SET_BOTH(0x13, SSE_MOVLPSxmm2mem, has_sse);
+	SET_BOTH(0x14, SSE_UNPCKLPS, has_sse);
+	SET_BOTH(0x15, SSE_UNPCKHPS, has_sse);
+	SET_BOTH(0x16, SSE_MOVHPSmem2xmm, has_sse);
+	SET_BOTH(0x17, SSE_MOVHPSxmm2mem, has_sse);
+	SET_BOTH(0x28, SSE_MOVAPSmem2xmm, has_sse);
+	SET_BOTH(0x29, SSE_MOVAPSxmm2mem, has_sse);
+	SET_BOTH(0x2a, SSE_CVTPI2PS, has_sse);
+	SET_BOTH(0x2b, SSE_MOVNTPS, has_sse);
+	SET_BOTH(0x2c, SSE_CVTTPS2PI, has_sse);
+	SET_BOTH(0x2d, SSE_CVTPS2PI, has_sse);
+	SET_BOTH(0x2e, SSE_UCOMISS, has_sse);
+	SET_BOTH(0x2f, SSE_COMISS, has_sse);
+	SET_BOTH(0x50, SSE_MOVMSKPS, has_sse);
+	SET_BOTH(0x51, SSE_SQRTPS, has_sse);
+	SET_BOTH(0x52, SSE_RSQRTPS, has_sse);
+	SET_BOTH(0x53, SSE_RCPPS, has_sse);
+	SET_BOTH(0x54, SSE_ANDPS, has_sse);
+	SET_BOTH(0x55, SSE_ANDNPS, has_sse);
+	SET_BOTH(0x56, SSE_ORPS, has_sse);
+	SET_BOTH(0x57, SSE_XORPS, has_sse);
+	SET_BOTH(0x58, SSE_ADDPS, has_sse);
+	SET_BOTH(0x59, SSE_MULPS, has_sse);
+	SET_BOTH(0x5c, SSE_SUBPS, has_sse);
+	SET_BOTH(0x5d, SSE_MINPS, has_sse);
+	SET_BOTH(0x5e, SSE_DIVPS, has_sse);
+	SET_BOTH(0x5f, SSE_MAXPS, has_sse);
+	SET_BOTH(0x70, SSE_PSHUFW, has_mmxext);
+	SET_BOTH(0xc2, SSE_CMPPS, has_sse);
+	SET_BOTH(0xc4, SSE_PINSRW, has_mmxext);
+	SET_BOTH(0xc5, SSE_PEXTRW, has_mmxext);
+	SET_BOTH(0xc6, SSE_SHUFPS, has_sse);
+	SET_BOTH(0xd7, SSE_PMOVMSKB, has_mmxext);
+	SET_BOTH(0xda, SSE_PMINUB, has_mmxext);
+	SET_BOTH(0xde, SSE_PMAXUB, has_mmxext);
+	SET_BOTH(0xe0, SSE_PAVGB, has_mmxext);
+	SET_BOTH(0xe3, SSE_PAVGW, has_mmxext);
+	SET_BOTH(0xe4, SSE_PMULHUW, has_mmxext);
+	SET_BOTH(0xe7, SSE_MOVNTQ, has_mmxext);
+	SET_BOTH(0xea, SSE_PMINSW, has_mmxext);
+	SET_BOTH(0xee, SSE_PMAXSW, has_mmxext);
+	SET_BOTH(0xf6, SSE_PSADBW, has_mmxext);
+	SET_BOTH(0xf7, SSE_MASKMOVQ, has_mmxext);
+
+	/* Unprefixed SSE2 opcodes, including MOVNTI (32-bit operand only). */
+	SET_BOTH(0x5a, SSE2_CVTPS2PD, has_sse2);
+	SET_BOTH(0x5b, SSE2_CVTDQ2PS, has_sse2);
+	SET_BOTH(0xd4, SSE2_PADDQmm, has_sse2);
+	SET_BOTH(0xf4, SSE2_PMULUDQmm, has_sse2);
+	SET_BOTH(0xfb, SSE2_PSUBQmm, has_sse2);
+	SET_OP(insttable_2byte[1], 0xc3, SSE2_MOVNTI, has_sse2);
+
+	/* Mandatory-prefix maps: a disabled, occupied slot must be #UD, not NULL. */
+	SET_OP(insttable_2byte660F_32, 0x10, SSE2_MOVUPDmem2xmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x11, SSE2_MOVUPDxmm2mem, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x12, SSE2_MOVLPDmem2xmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x13, SSE2_MOVLPDxmm2mem, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x14, SSE2_UNPCKLPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x15, SSE2_UNPCKHPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x16, SSE2_MOVHPDmem2xmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x17, SSE2_MOVHPDxmm2mem, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x28, SSE2_MOVAPDmem2xmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x29, SSE2_MOVAPDxmm2mem, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x2a, SSE2_CVTPI2PD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x2b, SSE2_MOVNTPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x2c, SSE2_CVTTPD2PI, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x2d, SSE2_CVTPD2PI, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x2e, SSE2_UCOMISD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x2f, SSE2_COMISD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x50, SSE2_MOVMSKPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x51, SSE2_SQRTPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x54, SSE2_ANDPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x55, SSE2_ANDNPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x56, SSE2_ORPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x57, SSE2_XORPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x58, SSE2_ADDPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x59, SSE2_MULPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x5a, SSE2_CVTPD2PS, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x5b, SSE2_CVTPS2DQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x5c, SSE2_SUBPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x5d, SSE2_MINPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x5e, SSE2_DIVPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x5f, SSE2_MAXPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x60, SSE2_PUNPCKLBW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x61, SSE2_PUNPCKLWD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x62, SSE2_PUNPCKLDQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x63, SSE2_PACKSSWB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x64, SSE2_PCMPGTB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x65, SSE2_PCMPGTW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x66, SSE2_PCMPGTD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x67, SSE2_PACKUSWB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x68, SSE2_PUNPCKHBW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x69, SSE2_PUNPCKHWD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x6a, SSE2_PUNPCKHDQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x6b, SSE2_PACKSSDW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x6c, SSE2_PUNPCKLQDQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x6d, SSE2_PUNPCKHQDQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x6e, SSE2_MOVDrm2xmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x6f, SSE2_MOVDQAmem2xmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x70, SSE2_PSHUFD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x71, SSE2_PSxxWimm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x72, SSE2_PSxxDimm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x73, SSE2_PSxxQimm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x74, SSE2_PCMPEQB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x75, SSE2_PCMPEQW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x76, SSE2_PCMPEQD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x78, SSE4a_EXTRQimm, has_sse4a);
+	SET_OP(insttable_2byte660F_32, 0x79, SSE4a_EXTRQxmm, has_sse4a);
+	SET_OP(insttable_2byte660F_32, 0x7c, SSE3_HADDPD, has_sse3);
+	SET_OP(insttable_2byte660F_32, 0x7d, SSE3_HSUBPD, has_sse3);
+	SET_OP(insttable_2byte660F_32, 0x7e, SSE2_MOVDxmm2rm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0x7f, SSE2_MOVDQAxmm2mem, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xc2, SSE2_CMPPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xc3, SSE2_MOVNTI, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xc4, SSE2_PINSRW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xc5, SSE2_PEXTRW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xc6, SSE2_SHUFPD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd0, SSE3_ADDSUBPD, has_sse3);
+	SET_OP(insttable_2byte660F_32, 0xd1, SSE2_PSRLW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd2, SSE2_PSRLD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd3, SSE2_PSRLQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd4, SSE2_PADDQxmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd5, SSE2_PMULLW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd6, SSE2_MOVQxmm2mem, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd7, SSE2_PMOVMSKB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd8, SSE2_PSUBUSB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xd9, SSE2_PSUBUSW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xda, SSE2_PMINUB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xdb, SSE2_PAND, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xdc, SSE2_PADDUSB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xdd, SSE2_PADDUSW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xde, SSE2_PMAXUB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xdf, SSE2_PANDN, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe0, SSE2_PAVGB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe1, SSE2_PSRAW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe2, SSE2_PSRAD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe3, SSE2_PAVGW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe4, SSE2_PMULHUW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe5, SSE2_PMULHW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe6, SSE2_CVTTPD2DQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe7, SSE2_MOVNTDQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe8, SSE2_PSUBSB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xe9, SSE2_PSUBSW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xea, SSE2_PMINSW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xeb, SSE2_POR, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xec, SSE2_PADDSB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xed, SSE2_PADDSW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xee, SSE2_PMAXSW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xef, SSE2_PXOR, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf1, SSE2_PSLLW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf2, SSE2_PSLLD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf3, SSE2_PSLLQ, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf4, SSE2_PMULUDQxmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf5, SSE2_PMADD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf6, SSE2_PSADBW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf7, SSE2_MASKMOVDQU, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf8, SSE2_PSUBB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xf9, SSE2_PSUBW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xfa, SSE2_PSUBD, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xfb, SSE2_PSUBQxmm, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xfc, SSE2_PADDB, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xfd, SSE2_PADDW, has_sse2);
+	SET_OP(insttable_2byte660F_32, 0xfe, SSE2_PADDD, has_sse2);
+
+	SET_OP(insttable_2byteF20F_32, 0x10, SSE2_MOVSDmem2xmm, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x11, SSE2_MOVSDxmm2mem, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x12, SSE3_MOVDDUP, has_sse3);
+	SET_OP(insttable_2byteF20F_32, 0x2a, SSE2_CVTSI2SD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x2b, SSE4a_MOVNTSD, has_sse4a);
+	SET_OP(insttable_2byteF20F_32, 0x2c, SSE2_CVTTSD2SI, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x2d, SSE2_CVTSD2SI, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x51, SSE2_SQRTSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x58, SSE2_ADDSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x59, SSE2_MULSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x5a, SSE2_CVTSD2SS, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x5c, SSE2_SUBSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x5d, SSE2_MINSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x5e, SSE2_DIVSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x5f, SSE2_MAXSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x70, SSE2_PSHUFLW, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0x78, SSE4a_INSERTQimm, has_sse4a);
+	SET_OP(insttable_2byteF20F_32, 0x79, SSE4a_INSERTQxmm, has_sse4a);
+	SET_OP(insttable_2byteF20F_32, 0x7c, SSE3_HADDPS, has_sse3);
+	SET_OP(insttable_2byteF20F_32, 0x7d, SSE3_HSUBPS, has_sse3);
+	SET_OP(insttable_2byteF20F_32, 0xc2, SSE2_CMPSD, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0xd0, SSE3_ADDSUBPS, has_sse3);
+	SET_OP(insttable_2byteF20F_32, 0xd6, SSE2_MOVDQ2Q, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0xe6, SSE2_CVTPD2DQ, has_sse2);
+	SET_OP(insttable_2byteF20F_32, 0xf0, SSE3_LDDQU, has_sse3);
+
+	SET_OP(insttable_2byteF30F_32, 0x10, SSE_MOVSSmem2xmm, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x11, SSE_MOVSSxmm2mem, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x12, SSE3_MOVSLDUP, has_sse3);
+	SET_OP(insttable_2byteF30F_32, 0x16, SSE3_MOVSHDUP, has_sse3);
+	SET_OP(insttable_2byteF30F_32, 0x2a, SSE_CVTSI2SS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x2b, SSE4a_MOVNTSS, has_sse4a);
+	SET_OP(insttable_2byteF30F_32, 0x2c, SSE_CVTTSS2SI, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x2d, SSE_CVTSS2SI, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x51, SSE_SQRTSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x52, SSE_RSQRTSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x53, SSE_RCPSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x58, SSE_ADDSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x59, SSE_MULSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x5a, SSE2_CVTSS2SD, has_sse2);
+	SET_OP(insttable_2byteF30F_32, 0x5b, SSE2_CVTTPS2DQ, has_sse2);
+	SET_OP(insttable_2byteF30F_32, 0x5c, SSE_SUBSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x5d, SSE_MINSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x5e, SSE_DIVSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x5f, SSE_MAXSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0x6f, SSE2_MOVDQUmem2xmm, has_sse2);
+	SET_OP(insttable_2byteF30F_32, 0x70, SSE2_PSHUFHW, has_sse2);
+	SET_OP(insttable_2byteF30F_32, 0x7e, SSE2_MOVQmem2xmm, has_sse2);
+	SET_OP(insttable_2byteF30F_32, 0x7f, SSE2_MOVDQUxmm2mem, has_sse2);
+	SET_OP(insttable_2byteF30F_32, 0xc2, SSE_CMPSS, has_sse);
+	SET_OP(insttable_2byteF30F_32, 0xd6, SSE2_MOVQ2DQ, has_sse2);
+	SET_OP(insttable_2byteF30F_32, 0xe6, SSE2_CVTDQ2PD, has_sse2);
+
+	SET_OP(insttable_2byteF30F_32, 0xb8, POPCNT_opsize, has_popcnt);
+
+	/* Three-byte opcode maps: each instruction uses its own CPUID bit. */
+	SET_OP(insttable_2byte0F38_32, 0x00, SSSE3_PSHUFB_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x01, SSSE3_PHADDW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x02, SSSE3_PHADDD_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x03, SSSE3_PHADDSW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x04, SSSE3_PMADDUBSW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x05, SSSE3_PHSUBW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x06, SSSE3_PHSUBD_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x07, SSSE3_PHSUBSW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x08, SSSE3_PSIGNB_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x09, SSSE3_PSIGNW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x0a, SSSE3_PSIGND_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x0b, SSSE3_PMULHRSW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x1c, SSSE3_PABSB_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x1d, SSSE3_PABSW_MM, has_ssse3);
+	SET_OP(insttable_2byte0F38_32, 0x1e, SSSE3_PABSD_MM, has_ssse3);
+
+	SET_OP(insttable_3byte660F38_32, 0x00, SSSE3_PSHUFB, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x01, SSSE3_PHADDW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x02, SSSE3_PHADDD, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x03, SSSE3_PHADDSW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x04, SSSE3_PMADDUBSW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x05, SSSE3_PHSUBW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x06, SSSE3_PHSUBD, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x07, SSSE3_PHSUBSW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x08, SSSE3_PSIGNB, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x09, SSSE3_PSIGNW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x0a, SSSE3_PSIGND, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x0b, SSSE3_PMULHRSW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x10, SSE4_1_PBLENDVB, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x14, SSE4_1_BLENDVPS, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x15, SSE4_1_BLENDVPD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x17, SSE4_1_VPTEST, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x1c, SSSE3_PABSB, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x1d, SSSE3_PABSW, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x1e, SSSE3_PABSD, has_ssse3);
+	SET_OP(insttable_3byte660F38_32, 0x20, SSE4_1_PMOVSXBW, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x21, SSE4_1_PMOVSXBD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x22, SSE4_1_PMOVSXBQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x23, SSE4_1_PMOVSXWD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x24, SSE4_1_PMOVSXWQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x25, SSE4_1_PMOVSXDQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x28, SSE4_1_PMULDQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x29, SSE4_1_PCMPEQQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x2a, SSE4_1_MOVNTDQA, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x2b, SSE4_1_PACKUSDW, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x30, SSE4_1_PMOVZXBW, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x31, SSE4_1_PMOVZXBD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x32, SSE4_1_PMOVZXBQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x33, SSE4_1_PMOVZXWD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x34, SSE4_1_PMOVZXWQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x35, SSE4_1_PMOVZXDQ, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x37, SSE4_2_PCMPGTQ, has_sse42);
+	SET_OP(insttable_3byte660F38_32, 0x38, SSE4_1_PMINSB, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x39, SSE4_1_PMINSD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x3a, SSE4_1_PMINUW, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x3b, SSE4_1_PMINUD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x3c, SSE4_1_PMAXSB, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x3d, SSE4_1_PMAXSD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x3e, SSE4_1_PMAXUW, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x3f, SSE4_1_PMAXUD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x40, SSE4_1_PMULLD, has_sse41);
+	SET_OP(insttable_3byte660F38_32, 0x41, SSE4_1_PHMINPOSUW, has_sse41);
+
+	SET_OP(insttable_2byte0F3A_32, 0x0f, SSSE3_PALIGNR_MM, has_ssse3);
+
+	SET_OP(insttable_3byte660F3A_32, 0x08, SSE4_1_ROUNDPS, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x09, SSE4_1_ROUNDPD, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x0a, SSE4_1_ROUNDSS, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x0b, SSE4_1_ROUNDSD, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x0c, SSE4_1_PBLENDPS, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x0d, SSE4_1_PBLENDPD, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x0e, SSE4_1_PBLENDW, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x0f, SSSE3_PALIGNR, has_ssse3);
+	SET_OP(insttable_3byte660F3A_32, 0x14, SSE4_1_PEXTRB, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x15, SSE4_1_PEXTRW, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x16, SSE4_1_PEXTRD, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x17, SSE4_1_PEXTRACTPS, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x20, SSE4_1_PINSRB, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x21, SSE4_1_INSERTPS, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x22, SSE4_1_PINSRD, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x40, SSE4_1_DPPS, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x41, SSE4_1_DPPD, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x42, SSE4_1_MPSADBW, has_sse41);
+	SET_OP(insttable_3byte660F3A_32, 0x60, SSE4_2_PCMPESTRM, has_sse42);
+	SET_OP(insttable_3byte660F3A_32, 0x61, SSE4_2_PCMPESTRI, has_sse42);
+	SET_OP(insttable_3byte660F3A_32, 0x62, SSE4_2_PCMPISTRM, has_sse42);
+	SET_OP(insttable_3byte660F3A_32, 0x63, SSE4_2_PCMPISTRI, has_sse42);
+
+	SET_OP(insttable_3byteF20F38_16, 0xf0, SSE4_2_CRC32_Gy_Eb_16, has_sse42);
+	SET_OP(insttable_3byteF20F38_16, 0xf1, SSE4_2_CRC32_Gy_Ev_16, has_sse42);
+	SET_OP(insttable_3byteF20F38_32, 0xf0, SSE4_2_CRC32_Gy_Eb, has_sse42);
+	SET_OP(insttable_3byteF20F38_32, 0xf1, SSE4_2_CRC32_Gy_Ev, has_sse42);
+
+	SET_OP(insttable_2byte[0], 0x38, _3byte_38ESC_16, has_ssse3 || has_sse41 || has_sse42);
+	SET_OP(insttable_2byte[1], 0x38, _3byte_38ESC, has_ssse3 || has_sse41 || has_sse42);
+	SET_BOTH(0x3a, _3byte_3AESC, has_ssse3 || has_sse41 || has_sse42);
+
+#undef SET_BOTH
+#undef SET_OP
+}

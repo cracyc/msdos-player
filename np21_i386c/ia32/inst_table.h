@@ -33,6 +33,8 @@
 /* info of instruction */
 extern UINT8 insttable_info[256];
 
+void insttable_set_cpu_features(void);
+
 /* table of instruction */
 extern void (*insttable_1byte[2][256])(void);
 extern void (*insttable_1byte_repfunc[2][256])(int reptype);
@@ -48,6 +50,10 @@ extern void (*insttable_2byte0F3A_32[256])(void);
 extern void (*insttable_3byte660F3A_32[256])(void);
 extern void (*insttable_3byteF20F38_32[256])(void);
 extern void (*insttable_3byteF20F38_16[256])(void);
+
+#if defined(SUPPORT_MOVSP_IRQ_DELAY)
+void insttable_set_movsp_irq_delay(UINT8 enable);
+#endif
 
 /*
  * for group

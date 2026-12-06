@@ -113,10 +113,7 @@ void AMD3DNOW_PSWAPD_MEM(UINT8 reg1, UINT32 memaddr);
 
 static INLINE void
 AMD3DNOW_check_NM_EXCEPTION(){
-	// 3DNow!なしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature & CPU_FEATURE_MMX) || !(i386cpuid.cpu_feature_ex & CPU_FEATURE_EX_3DNOW)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
+	/* CPUID feature availability is checked by the instruction table. */
 	// エミュレーションならUD(無効オペコード例外)を発生させる
 	if(CPU_CR0 & CPU_CR0_EM){
 		EXCEPTION(UD_EXCEPTION, 0);
@@ -156,10 +153,6 @@ AMD3DNOW_FEMMS(void)
 {
 	int i;
 	
-	// MMXなしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature & CPU_FEATURE_MMX)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
 	// エミュレーションならUD(無効オペコード例外)を発生させる
 	if(CPU_CR0 & CPU_CR0_EM){
 		EXCEPTION(UD_EXCEPTION, 0);
@@ -212,7 +205,7 @@ AMD3DNOW_PREFETCH(void)
 }
 
 void
-AMD3DNOW_F0(void)
+AMD3DNOW_0F(void)
 {
 	UINT32 op;
 	UINT idx, sub;
@@ -266,7 +259,7 @@ AMD3DNOW_F0(void)
 			AMD3DNOW_PI2FD_REG(reg1, reg2);
 			break;
 		case AMD3DNOW_SUFFIX_PF2ID:
-			AMD3DNOW_PI2FD_REG(reg1, reg2);
+			AMD3DNOW_PF2ID_REG(reg1, reg2);
 			break;
 		case AMD3DNOW_SUFFIX_PFRCP:
 			AMD3DNOW_PFRCP_REG(reg1, reg2);
@@ -349,7 +342,7 @@ AMD3DNOW_F0(void)
 			AMD3DNOW_PI2FD_MEM(reg1, memaddr);
 			break;
 		case AMD3DNOW_SUFFIX_PF2ID:
-			AMD3DNOW_PI2FD_MEM(reg1, memaddr);
+			AMD3DNOW_PF2ID_MEM(reg1, memaddr);
 			break;
 		case AMD3DNOW_SUFFIX_PFRCP:
 			AMD3DNOW_PFRCP_MEM(reg1, memaddr);
@@ -417,25 +410,30 @@ void AMD3DNOW_PAVGUSB_MEM(UINT8 reg1, UINT32 memaddr){
 void AMD3DNOW_PF2ID(SINT32 *data1, float *data2){
 	int i;
 	for(i=0;i<2;i++){
-		if (data2[i] >= (float)((SINT32)0x7fffffff)){
+		if (data2[i] >= 2147483648.0f){
 			data1[i] = (SINT32)0x7fffffff;
-		}else if(data2[i] <= (float)((SINT32)0x80000000)){
-			data1[i] = (SINT32)0x80000000;
-		}else{
+		}else if(data2[i] > -2147483648.0f){
 			data1[i] = (SINT32)data2[i];
+		}else{
+			/* Negative overflow or NaN (undefined by 3DNow!). */
+			data1[i] = (SINT32)0x80000000;
 		}
 	}
 }
 void AMD3DNOW_PF2ID_REG(UINT8 reg1, UINT8 reg2){
-	SINT32 *data1 = (SINT32*)(&(FPU_STAT.reg[reg1]));
-	float *data2 = (float*)(&(FPU_STAT.reg[reg2]));
+	SINT32 data1[2];
+	float data2[2];
+	memcpy(data2, &FPU_STAT.reg[reg2], sizeof(data2));
 	AMD3DNOW_PF2ID(data1, data2);
+	memcpy(&FPU_STAT.reg[reg1], data1, sizeof(data1));
 }
 void AMD3DNOW_PF2ID_MEM(UINT8 reg1, UINT32 memaddr){
-	SINT32 *data1 = (SINT32*)(&(FPU_STAT.reg[reg1]));
+	SINT32 data1[2];
 	float data2[2];
-	*((UINT64*)data2) = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, memaddr);
+	UINT64 src = cpu_vmemoryread_q(CPU_INST_SEGREG_INDEX, memaddr);
+	memcpy(data2, &src, sizeof(data2));
 	AMD3DNOW_PF2ID(data1, data2);
+	memcpy(&FPU_STAT.reg[reg1], data1, sizeof(data1));
 }
 
 // PFACC
@@ -846,7 +844,7 @@ void AMD3DNOW_PSWAPD_MEM(UINT8 reg1, UINT32 memaddr){
 /*
  * 3DNow! interface
  */
-void AMD3DNOW_F0(void)
+void AMD3DNOW_0F(void)
 {
 	EXCEPTION(UD_EXCEPTION, 0);
 }

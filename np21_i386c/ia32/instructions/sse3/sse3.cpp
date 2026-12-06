@@ -45,10 +45,7 @@
 
 static INLINE void
 SSE3_check_NM_EXCEPTION(){
-	// SSE3なしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature_ecx & CPU_FEATURE_ECX_SSE3)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
+	/* CPUID feature availability is checked by the instruction table. */
 	// エミュレーションならUD(無効オペコード例外)を発生させる
 	if(CPU_CR0 & CPU_CR0_EM){
 		EXCEPTION(UD_EXCEPTION, 0);
