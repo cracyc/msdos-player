@@ -1,5 +1,5 @@
 MS-DOS Player for Win32-x64 console
-								11/29/2026
+								12/6/2026
 
 ----- What's This
 
@@ -43,32 +43,37 @@ In this case, "COMMAND.COM /C vz.bat readme.doc" will be executed.
 
 Usage:
 
-MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-n[L[,C]]]
-      [-s[P1[,P2[,P3[,P4]]]]] [-sd] [-sc] [-pe|pd] [-pj] [-vm|vc] [-vX.XX]
-      [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-h] (command) [options]
+MSDOS [-a] [-b] [-c[<fname>] [-p[<P>]]] [-d] [-e] [-ep] [-es<N>] [-f<N>] [-i]
+      [-m] [-ms<N>] [-pe|pd [-pj]] [-s[<P1>[,<P2>[,<P3>[,<P4>]]]] [-sc] [-sd]]
+      [-vm|vc] [-v<X.XX>] [-w<X.XX>] [-x] [-ld<driver>[;<driver>[;<driver>]]]
+      [-dpmi[:<host>[,<opts>]]] [-n<L>[,<C>]] [-l] [-h] <command> [<options>]
 
+	-a	disable ANSI.SYS
 	-b	stay busy during keyboard polling
 	-c	convert command file to 32bit or 64bit execution file
 	-p	record current code page when convert command file
 	-d	pretend running under straight DOS, not Windows
 	-e	use a reduced environment block
+	-ep	the PATH is MSDOS_PATH alone, when MSDOS_PATH is set
+	-es	use the full environment in an N-byte block
 	-f	set the limit on number of files process can open
 	-i	ignore invalid instructions
 	-m	restrict free memory to 0x7FFF paragraphs
-	-n	create a new buffer (25 lines, 80 columns by default)
-	-s	enable serial I/O and set host's COM port numbers
-	-sd	enable DTR/DSR flow control
-	-sc	enable RTS/CTS flow control
+	-ms	set the memory size in MB
 	-pe	enable ESC/P printer emulation
-	-pd	output printer data to LPT1 port
+	-pd	output print data to host's LPT1 port directly
 	-pj	enable Shift JIS to JIS conversion of printer data forcely
+	-s	enable serial I/O and set host's COM port numbers
+	-sc	enable RTS/CTS flow control
+	-sd	enable DTR/DSR flow control
 	-vm	enable MDA only
 	-vc	enable CGA text mode only
 	-v	set the DOS version
 	-w	set the Windows version
-	-x	enable XMS and LIM EMS
-	-a	disable ANSI.SYS
+	-x	enable LIM EMS, VCPI, and XMS
 	-ld	load device drivers
+	-dpmi	start a DPMI host resident before the command
+	-n	create a new buffer (25 lines, 80 columns by default)
 	-l	draw box lines with ank characters
 	-h	allow making cursor invisible
 
@@ -81,6 +86,13 @@ EDIT.COM does not work correctly when a free memory space is large.
 Please specify the option '-m' to restrict free memory to 0x7FFF paragraphs.
 
 	> msdos -m edit.com
+
+I386 or later version emulates 32MB of memory (1MB of conventional memory and
+31MB of extended memory, for XMS, VCPI and DPMI hosts). 
+Programs that need more, e.g. DJGPP's GCC 14 under HDPMI (CC1.EXE is 37MB),
+can have up to 64MB with the option '-ms<N>' (N in MB, from 2 to 64).
+
+	> msdos -ms64 command.com
 
 "Windows Enhanced Mode Installation Check" API (INT 2FH, AX=1600H) and
 "Identify Windows Version and Type" API (INT 2FH, AX=160AH) return the Windows
@@ -171,6 +183,20 @@ You can load multiple drivers by using a ';' delimiter.
 
 	> msdos -ld"device1.sys;device2.sys" command.com
 
+DOS-extended tools such as MS C/C++ 7 (DOSX32) need a DPMI host, so one had to
+be loaded such as from a batch file run by a COMMAND.COM inside MS-DOS Player.
+Specifying -dpmi[:HOST[,OPTIONS]] starts the host as the first program
+(default: HDPMI32.EXE -r, from the directory of msdos.exe or the PATH).
+If CWSDPMI is used, it gets -p option by default. When the host terminates and
+stays resident (int 21h AH=31h / int 27h), the command starts with the param
+block it was given.  If the host ends without staying resident a warning is
+printed and the command starts anyway.
+
+The option -dpmi implies -d and -x.
+DPMI is implemented by a DOS provider, not implemented in MS-DOS Player.
+The DOS programs need suitable memory to use and they may have issues if they
+believe Windows is running.
+
 ----- Environment Variable Table
 
 Basically, the environment variable table on the host Windows is copied to
@@ -193,9 +219,11 @@ PROMPT/TEMP/TMP/TZ) are copied to the virtual table.
 
 If you see the message "not enough variable table size (size:%d written:%d)",
 start COMMAND.COM with /E option and specify the size greater than the value
-in written field.
+in written field, or specify '-es' option with variabble table size.
 
 	> msdos -e COMMAND.COM /E:1024
+
+	> msdos -e -es1024 dd.com
 
 The environment variable COMSPEC is not copied from the host Windows, and its
 value on the virtual table is usually "C:\COMMAND.COM", or if true DOS version
@@ -222,6 +250,9 @@ copied to the top of PATH on the virtual table.
 In other words, the value of PATH on the virtual table is MSDOS_PATH;PATH
 on the host Windows, so a program searches files in directories in MSDOS_PATH
 before files in directories in PATH.
+By specifying the option '-ep'and MSDOS_PATH is defined on the host Windows,
+PATH on the virtual table contains only MS_DOSPATH value and PATH on the host
+is not inherited.
 
 You can also define MSDOS_APPEND on the host Windows, and its value is copied
 to the top of APPEND on the virtual table.
@@ -1443,7 +1474,7 @@ https://github.com/cracyc/msdos-player
 
 Patched by Mr. Sagawa, Mr. sava (lukewarm), Mr. Kimura (emk), Mr. Jason Hood,
 Mr. N2583ZYOB6, Mr. Fujita, Mr. Mark Ogden, Mr. cacyc, Mr. roytam, Mr. Nmlgc,
-Mr. 0957811, and Mr. vyv03354
+Mr. 0957811, Mr. vyv03354, and Mr. Kenneth J Davis (PerditionC)
 
 ----------------------------------------
 TAKEDA, toshiya

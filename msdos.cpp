@@ -284,6 +284,7 @@ inline bool msdos_need_to_resolve_path(LPCSTR lpFileName, UINT uCodePage);
 void msdos_resolve_generated_8dot3_path(const wchar_t *src_path, wchar_t *dst_path, size_t max_len, UINT uCodePage);
 void msdos_resolve_mb_path_to_wide(LPCSTR lpFileName, LPWSTR wcResolvedPath, size_t max_len, UINT uCodePage);
 inline bool msdos_is_unc_path(const char *path);
+const char *msdos_file_name(const char *path);
 char *msdos_strupr(char *str);
 
 int MyWideCharToMultiByte(UINT CodePage, DWORD dwFlags, LPCWCH lpWideCharStr, int cchWideChar, LPSTR lpMultiByteStr, int cbMultiByte, LPCCH lpDefaultChar, LPBOOL lpUsedDefaultChar)
@@ -1193,6 +1194,18 @@ bool hide_cursor = false;
 
 char devices_to_load[MAX_PATH]= {0};
 
+// -dpmi: a DPMI host (HDPMI32.EXE by default) is started first and goes
+// resident; the command starts when it has terminated and stayed resident
+bool load_dpmi_host = false;
+char dpmi_host_path[MAX_PATH] = {0};	// host file; empty = HDPMI32.EXE
+char dpmi_host_opt[128] = {0};		// its options; empty = the default ones
+int dpmi_host_psp = 0;			// PSP of the host while it starts
+char dpmi_command[MAX_PATH] = {0};	// the command, started after the host
+UINT8 dpmi_command_param[56 + 128];	// its param block, FCBs and command tail
+#if defined(HAS_I286) || defined(HAS_I386)
+void msdos_start_dpmi_command(int ret);
+#endif
+
 #define UPDATE_OPS 16384
 #define REQUEST_HARDWRE_UPDATE() { \
 	update_ops = UPDATE_OPS - 1; \
@@ -1386,7 +1399,7 @@ bool in_iret_table(int num)
 {
 	// check if interrupt vector aims iret in the table
 	for(int i = 0; i < 256; i++) {
-		if(*(UINT16 *)(mem + 4 * num + 0) == (num <= 0x3f || (num >= 0x70 && num <= 0x77)) ? (IRET_SIZE + 5 * num) : num &&
+		if(*(UINT16 *)(mem + 4 * num + 0) == ((num <= 0x3f || (num >= 0x70 && num <= 0x77)) ? (IRET_SIZE + 5 * num) : num) &&
 		   *(UINT16 *)(mem + 4 * num + 2) == (IRET_TOP >> 4)) {
 			return true;
 		}
@@ -1514,7 +1527,7 @@ UINT32 read_byte(UINT32 byteaddress)
 	if(byteaddress < MEMORY_END) {
 		return mem[byteaddress];
 	} else if(byteaddress >= DUMMY_TOP) {
-#if defined(HAS_I386)
+#if defined(HAS_I286) || defined(HAS_I386)
 		if(byteaddress < MAX_MEM) {
 			return mem[byteaddress];
 		} else if(byteaddress >= 0xffff8000) {
@@ -1561,7 +1574,7 @@ UINT32 read_word(UINT32 byteaddress)
 		}
 		return *(UINT16 *)(mem + byteaddress);
 	} else if(byteaddress >= DUMMY_TOP) {
-#if defined(HAS_I386)
+#if defined(HAS_I286) || defined(HAS_I386)
 		if(byteaddress < MAX_MEM - 1) {
 			return *(UINT16 *)(mem + byteaddress);
 		} else if(byteaddress >= 0xffff8000) {
@@ -1614,7 +1627,7 @@ UINT32 read_dword(UINT32 byteaddress)
 	if(byteaddress < MEMORY_END - 3) {
 		return *(UINT32 *)(mem + byteaddress);
 	} else if(byteaddress >= DUMMY_TOP) {
-#if defined(HAS_I386)
+#if defined(HAS_I286) || defined(HAS_I386)
 		if(byteaddress < MAX_MEM - 3) {
 			return *(UINT32 *)(mem + byteaddress);
 		} else if(byteaddress >= 0xffff8000) {
@@ -1682,33 +1695,33 @@ UINT32 read_dword(UINT32 byteaddress)
 // write accessors
 
 #if 1
-static const CHAR box_drawings_char[] = {
-	/*0x00*/ 0,
-	/*0x01*/ '+',	// BOX DRAWINGS DOUBLE DOWN AND RIGHT
-	/*0x02*/ '+',	// BOX DRAWINGS DOUBLE DOWN AND LEFT
-	/*0x03*/ '+',	// BOX DRAWINGS DOUBLE UP AND RIGHT
-	/*0x04*/ '+',	// BOX DRAWINGS DOUBLE UP AND LEFT
-	/*0x05*/ '|',	// BOX DRAWINGS DOUBLE VERTICAL
-	/*0x06*/ '-',	// BOX DRAWINGS DOUBLE HORIZONTAL
-	/*0x07*/ 0,
-	/*0x08*/ 0,
-	/*0x09*/ 0,
-	/*0x0A*/ 0,
-	/*0x0B*/ 0,
-	/*0x0C*/ 0,
-	/*0x0D*/ 0,
-	/*0x0E*/ 0,
-	/*0x0F*/ 0,
-	/*0x10*/ '+',	// BOX DRAWINGS DOUBLE VERTICAL AND HORIZONTAL
-	/*0x11*/ 0,
-	/*0x12*/ 0,
-	/*0x13*/ 0,
-	/*0x14*/ 0,
-	/*0x15*/ '-',	// BOX DRAWINGS DOUBLE UP AND HORIZONTAL
-	/*0x16*/ '-',	// BOX DRAWINGS DOUBLE DOWN AND HORIZONTAL
-	/*0x17*/ '|',	// BOX DRAWINGS DOUBLE VERTICAL AND LEFT
-	/*0x18*/ 0,
-	/*0x19*/ '|',	// BOX DRAWINGS DOUBLE VERTICAL AND RIGHT
+static const CHAR box_drawings_char[][2] = {
+	/*0x00*/ {  0,   0},
+	/*0x01*/ {'+', 'l'},	// BOX DRAWINGS DOUBLE DOWN AND RIGHT
+	/*0x02*/ {'+', 'k'},	// BOX DRAWINGS DOUBLE DOWN AND LEFT
+	/*0x03*/ {'+', 'm'},	// BOX DRAWINGS DOUBLE UP AND RIGHT
+	/*0x04*/ {'+', 'j'},	// BOX DRAWINGS DOUBLE UP AND LEFT
+	/*0x05*/ {'|', 'x'},	// BOX DRAWINGS DOUBLE VERTICAL
+	/*0x06*/ {'-', 'q'},	// BOX DRAWINGS DOUBLE HORIZONTAL
+	/*0x07*/ {  0,   0},
+	/*0x08*/ {  0,   0},
+	/*0x09*/ {  0,   0},
+	/*0x0A*/ {  0,   0},
+	/*0x0B*/ {  0,   0},
+	/*0x0C*/ {  0,   0},
+	/*0x0D*/ {  0,   0},
+	/*0x0E*/ {  0,   0},
+	/*0x0F*/ {  0,   0},
+	/*0x10*/ {'+', 'n'},	// BOX DRAWINGS DOUBLE VERTICAL AND HORIZONTAL
+	/*0x11*/ {  0,   0},
+	/*0x12*/ {  0,   0},
+	/*0x13*/ {  0,   0},
+	/*0x14*/ {  0,   0},
+	/*0x15*/ {'-', 'v'},	// BOX DRAWINGS DOUBLE UP AND HORIZONTAL
+	/*0x16*/ {'-', 'w'},	// BOX DRAWINGS DOUBLE DOWN AND HORIZONTAL
+	/*0x17*/ {'|', 'u'},	// BOX DRAWINGS DOUBLE VERTICAL AND LEFT
+	/*0x18*/ {  0,   0},
+	/*0x19*/ {'|', 't'},	// BOX DRAWINGS DOUBLE VERTICAL AND RIGHT
 };
 
 COORD shift_coord(COORD origin, DWORD pos)
@@ -1727,44 +1740,112 @@ COORD shift_coord(COORD origin, DWORD pos)
 
 BOOL MyWriteConsoleOutputCharacterA(HANDLE hConsoleOutput, LPCSTR lpCharacter, DWORD nLength, COORD dwWriteCoord, LPDWORD lpNumberOfCharsWritten)
 {
+	static const char esc_in[] = "\x1b(0";
+	static const char esc_out[] = "\x1b(B";
+#if 0
+	// try to draw box line using vt terminal mode
+	static int vt_mode_enable = -1;
+#else
+	static int vt_mode_enable = 0;
+#endif
+	BOOL vt_mode = FALSE;
+	DWORD dwMode = -1;
 	DWORD written = 0;
+	DWORD written_tmp = 0;
 	WCHAR wchar[80 * 25];
 	BOOL res = TRUE;
 	
 	if(box_line) {
 		for(DWORD pos = 0, start_pos = 0; pos < nLength && res; pos++) {
+			COORD dwCoord = shift_coord(dwWriteCoord, start_pos);
 			CHAR code = lpCharacter[pos], replace;
-			if(code >= 0x01 && code <= 0x19 && (replace = box_drawings_char[(int)code]) != 0) {
+			if(code >= 0x01 && code <= 0x19 && (replace = box_drawings_char[(int)code][vt_mode_enable == 1 ? 1 : 0]) != 0) {
 				if(pos > start_pos) {
-					DWORD written_tmp = 0;
-					res = WriteConsoleOutputCharacterA(hConsoleOutput, lpCharacter + start_pos, pos - start_pos, shift_coord(dwWriteCoord, start_pos), &written_tmp);
-					written += written_tmp;
+					if(vt_mode) {
+						WriteConsoleA(hConsoleOutput, esc_out, 3, &written_tmp, NULL);
+						if((dwMode & ENABLE_PROCESSED_OUTPUT) == 0 || (dwMode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0) {
+							SetConsoleMode(hConsoleOutput, dwMode);
+						}
+						vt_mode = FALSE;
+					}
+					if((res = WriteConsoleOutputCharacterA(hConsoleOutput, lpCharacter + start_pos, pos - start_pos, dwCoord, &written_tmp)) != 0) {
+						written += written_tmp;
+					}
 				}
 				if(res) {
-					DWORD written_tmp = 0;
-					res = WriteConsoleOutputCharacterA(hConsoleOutput, &replace, 1, shift_coord(dwWriteCoord, pos), &written_tmp);
-					written += written_tmp;
+					if(!vt_mode && vt_mode_enable != 0) {
+						if(is_win10_or_later) {
+							if(dwMode == (DWORD)-1) {
+								GetConsoleMode(hConsoleOutput, &dwMode);
+							}
+							if((dwMode & ENABLE_PROCESSED_OUTPUT) == 0 || (dwMode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0) {
+								if(SetConsoleMode(hConsoleOutput, dwMode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) {
+									if(vt_mode_enable == -1) {
+										replace = box_drawings_char[(int)code][1];
+										vt_mode_enable = 1;
+									}
+								} else {
+									vt_mode_enable = 0;
+								}
+							} else {
+								if(vt_mode_enable == -1) {
+									replace = box_drawings_char[(int)code][1];
+									vt_mode_enable = 1;
+								}
+							}
+						} else {
+							vt_mode_enable = 0;
+						}
+						if(vt_mode_enable == 1) {
+							WriteConsoleA(hConsoleOutput, esc_in, 3, &written_tmp, NULL);
+							vt_mode = TRUE;
+						}
+					}
+					if(vt_mode) {
+						if((res = SetConsoleCursorPosition(hConsoleOutput, dwCoord)) != 0) {
+							res = WriteConsoleA(hConsoleOutput, &replace, 1, &written_tmp, NULL);
+						}
+					} else {
+						res = WriteConsoleOutputCharacterA(hConsoleOutput, &replace, 1, dwCoord, &written_tmp);
+					}
+					if(res) {
+						written += written_tmp;
+					}
 				}
 				start_pos = pos + 1;
 			} else if(pos == nLength - 1) {
 				if(pos > start_pos) {
-					DWORD written_tmp = 0;
-					res = WriteConsoleOutputCharacterA(hConsoleOutput, lpCharacter + start_pos, pos - start_pos + 1, shift_coord(dwWriteCoord, start_pos), &written_tmp);
-					written += written_tmp;
+					if(vt_mode) {
+						WriteConsoleA(hConsoleOutput, esc_out, 3, &written_tmp, NULL);
+						if((dwMode & ENABLE_PROCESSED_OUTPUT) == 0 || (dwMode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0) {
+							SetConsoleMode(hConsoleOutput, dwMode);
+						}
+						vt_mode = FALSE;
+					}
+					if((res = WriteConsoleOutputCharacterA(hConsoleOutput, lpCharacter + start_pos, pos - start_pos + 1, dwCoord, &written_tmp)) != 0) {
+						written += written_tmp;
+					}
 				}
 			}
 		}
 		if(lpNumberOfCharsWritten != NULL) {
 			*lpNumberOfCharsWritten = written;
 		}
+		if(vt_mode) {
+			WriteConsoleA(hConsoleOutput, esc_out, 3, &written_tmp, NULL);
+			if((dwMode & ENABLE_PROCESSED_OUTPUT) == 0 || (dwMode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0) {
+				SetConsoleMode(hConsoleOutput, dwMode);
+			}
+			vt_mode = FALSE;
+		}
 		return res;
 	} else if(active_code_page == 437) {
 		for(DWORD pos = 0; pos < nLength && res; pos += array_length(wchar)) {
 			DWORD nLen = min(nLength - pos, array_length(wchar));
 			MultiByteToWideChar(active_code_page, MB_USEGLYPHCHARS, lpCharacter + pos, nLen, wchar, array_length(wchar));
-			DWORD written_tmp = 0;
-			res = WriteConsoleOutputCharacterW(hConsoleOutput, wchar, nLen, shift_coord(dwWriteCoord, pos), &written_tmp);
-			written += written_tmp;
+			if((res = WriteConsoleOutputCharacterW(hConsoleOutput, wchar, nLen, shift_coord(dwWriteCoord, pos), &written_tmp)) != 0) {
+				written += written_tmp;
+			}
 		}
 		if(lpNumberOfCharsWritten != NULL) {
 			*lpNumberOfCharsWritten = written;
@@ -2008,7 +2089,7 @@ void write_byte(UINT32 byteaddress, UINT8 data)
 	if(byteaddress < MEMORY_END) {
 		mem[byteaddress] = data;
 	} else if(byteaddress >= DUMMY_TOP) {
-#if defined(HAS_I386)
+#if defined(HAS_I286) || defined(HAS_I386)
 		if(byteaddress < MAX_MEM) {
 			mem[byteaddress] = data;
 		} else if(byteaddress >= 0xffff8000) {
@@ -2060,7 +2141,7 @@ void write_word(UINT32 byteaddress, UINT16 data)
 		}
 		*(UINT16 *)(mem + byteaddress) = data;
 	} else if(byteaddress >= DUMMY_TOP) {
-#if defined(HAS_I386)
+#if defined(HAS_I286) || defined(HAS_I386)
 		if(byteaddress < MAX_MEM - 1) {
 			*(UINT16 *)(mem + byteaddress) = data;
 		} else if(byteaddress >= 0xffff8000) {
@@ -2126,7 +2207,7 @@ void write_dword(UINT32 byteaddress, UINT32 data)
 	if(byteaddress < MEMORY_END - 3) {
 		*(UINT32 *)(mem + byteaddress) = data;
 	} else if(byteaddress >= DUMMY_TOP) {
-#if defined(HAS_I386)
+#if defined(HAS_I286) || defined(HAS_I386)
 		if(byteaddress < MAX_MEM - 3) {
 			*(UINT32 *)(mem + byteaddress) = data;
 		} else if(byteaddress >= 0xffff8000) {
@@ -2246,10 +2327,10 @@ void telnet_send(const char *buffer, int len)
 
 void telnet_send(const char *string)
 {
-	char buffer[8192], *ptr;
+	char buffer[1024], *ptr;
 	my_strcpy_s(buffer, sizeof(buffer), string);
 	while((ptr = my_strstr(buffer, "\n")) != NULL) {
-		char tmp[8192];
+		char tmp[1024];
 		*ptr = '\0';
 		my_snprintf(tmp, sizeof(tmp), "%s\033E%s", buffer, ptr + 1);
 		my_strcpy_s(buffer, sizeof(buffer), tmp);
@@ -2461,8 +2542,9 @@ void debugger_process_info(char *buffer)
 {
 	UINT16 psp_seg = current_psp;
 	process_t *process;
-	bool check[0x10000] = {0};
+	bool *check = (bool *)file_buffer;
 	
+	memset(file_buffer, 0, 0x10000);
 	buffer[0] = '\0';
 	
 	while(!check[psp_seg] && (process  = msdos_process_info_get(psp_seg, false)) != NULL) {
@@ -4542,7 +4624,9 @@ int main(int argc, char *argv[], char *envp[])
 	
 	bool started_from_console = is_started_from_console();
 	int arg_offset = 0;
+	int env_size_option = 0;
 	int standard_env = 0;
+	int msdos_path_only = 0;
 	int buf_width = 0, buf_height = 0;
 	bool get_console_buffer_success = false;
 	bool get_console_cursor_success = false;
@@ -4572,14 +4656,16 @@ int main(int argc, char *argv[], char *envp[])
 		FILE* fp = my_fopen(full, "rb");
 		long offset = get_section_in_exec_file(fp, ".msdos");
 		if(offset != 0) {
-			UINT8 buffer[21];
+			UINT8 buffer[28];
 			fseek(fp, offset, SEEK_SET);
 			fread(buffer, sizeof(buffer), 1, fp);
 			
 			// restore flags
 			stay_busy           = ((buffer[0] & 0x01) != 0);
 			no_windows          = ((buffer[0] & 0x02) != 0);
+			env_size_option     = buffer[15] | (buffer[16] << 8);
 			standard_env        = ((buffer[0] & 0x04) != 0);
+			msdos_path_only     = ((buffer[1] & 0x40) != 0);
 			ignore_illegal_insn = ((buffer[0] & 0x08) != 0);
 			limit_max_memory    = ((buffer[0] & 0x10) != 0);
 			if((buffer[0] & 0x20) != 0) {
@@ -4597,6 +4683,9 @@ int main(int argc, char *argv[], char *envp[])
 			ansi_sys = ((buffer[1] & 0x04) != 0);
 			box_line = ((buffer[1] & 0x08) != 0);
 			hide_cursor = ((buffer[1] & 0x10) != 0);
+#if defined(HAS_I286) || defined(HAS_I386)
+			load_dpmi_host = ((buffer[1] & 0x20) != 0);
+#endif			
 			if((buffer[2] != 0 || buffer[3] != 0) && (buffer[4] != 0 || buffer[5] != 0)) {
 				buf_width  = buffer[2] | (buffer[3] << 8);
 				buf_height = buffer[4] | (buffer[5] << 8);
@@ -4623,14 +4712,27 @@ int main(int argc, char *argv[], char *envp[])
 				printer_type = (buffer[13] >> 4) & 0x07;
 			}
 			enable_sjis2jis = ((buffer[13] & 0x80) != 0);
+#if defined(HAS_I286) || defined(HAS_I386)
+			MAX_MEM = (UINT32)buffer[14] << 20;
+#endif
 			
-			int devices_len = buffer[14] | (buffer[15] << 8);
-			int name_len = buffer[16];
-			int file_len = buffer[17] | (buffer[18] << 8) | (buffer[19] << 16) | (buffer[20] << 24);
+			int devices_len = buffer[17] | (buffer[18] << 8);
+			int dpmi_host_path_len = buffer[19] | (buffer[20] << 8);
+			int dpmi_host_opt_len  = buffer[21] | (buffer[22] << 8);
+			int name_len = buffer[23];
+			int file_len = buffer[24] | (buffer[25] << 8) | (buffer[26] << 16) | (buffer[27] << 24);
 			
 			// restore devices to load
 			if(devices_len) {
 				fread(devices_to_load, devices_len, 1, fp);
+			}
+			
+			// restore dpmi host
+			if(dpmi_host_path_len) {
+				fread(dpmi_host_path, dpmi_host_path_len, 1, fp);
+			}
+			if(dpmi_host_opt_len) {
+				fread(dpmi_host_opt , dpmi_host_opt_len,  1, fp);
 			}
 			
 			// restore command file name
@@ -4728,8 +4830,34 @@ int main(int argc, char *argv[], char *envp[])
 				code_page = get_input_code_page();
 			}
 			arg_offset++;
+#if defined(HAS_I286) || defined(HAS_I386)
+		} else if(_strnicmp(argv[i], "-dpmi", 5) == 0) {
+			if(argv[i][5] == '\0' || argv[i][5] == ':') {
+				// -dpmi[:FILE[,OPTIONS]]
+				load_dpmi_host = true;
+				if(argv[i][5] == ':') {
+					my_strcpy_s(dpmi_host_path, sizeof(dpmi_host_path), &argv[i][6]);
+					char *comma = my_strchr(dpmi_host_path, ',');
+					if(comma != NULL) {
+						*comma = '\0';
+						// "-dpmi:FILE," starts the host with no options
+						my_snprintf(dpmi_host_opt, sizeof(dpmi_host_opt), " %s", comma + 1);
+					}
+				}
+			}
+			arg_offset++;
+#endif
 		} else if(_strnicmp(argv[i], "-d", 2) == 0) {
 			no_windows = true;
+			arg_offset++;
+		} else if(_strnicmp(argv[i], "-ep", 3) == 0) {
+			msdos_path_only = 1;
+			arg_offset++;
+		} else if(_strnicmp(argv[i], "-es", 3) == 0) {
+			if(IS_NUMERIC(argv[i][3])) {
+				env_size_option = ((atoi(&argv[i][3]) + 15) >> 4) << 4;
+				env_size_option = max(160, min(32768, env_size_option));
+			}
 			arg_offset++;
 		} else if(_strnicmp(argv[i], "-e", 2) == 0) {
 			standard_env = 1;
@@ -4742,6 +4870,16 @@ int main(int argc, char *argv[], char *envp[])
 		} else if(_strnicmp(argv[i], "-i", 2) == 0) {
 			ignore_illegal_insn = true;
 			arg_offset++;
+#if defined(HAS_I286) || defined(HAS_I386)
+		} else if(_strnicmp(argv[i], "-ms", 3) == 0) {
+			if(IS_NUMERIC(argv[i][3])) {
+				UINT32 size = (UINT32)(atoi(&argv[i][3])) << 20;
+				if(size >= MAX_MEM_MIN && size < MAX_MEM_LIMIT) {
+					MAX_MEM = size;
+				}
+			}
+			arg_offset++;
+#endif
 		} else if(_strnicmp(argv[i], "-m", 2) == 0) {
 			limit_max_memory = true;
 			arg_offset++;
@@ -4829,6 +4967,19 @@ int main(int argc, char *argv[], char *envp[])
 			break;
 		}
 	}
+#if defined(HAS_I286) || defined(HAS_I386)
+	if(load_dpmi_host) {
+		// the host is the DPMI provider, not Windows: programs that see
+		// Windows call its VxDs (MS C 7 the VTD from int 2Fh AX=1684h)
+		no_windows = true;
+		// and it needs XMS or VCPI (as -x)
+		UMB_TOP = EMS_TOP + EMS_SIZE;
+		support_ems = true;
+#ifdef SUPPORT_XMS
+		support_xms = true;
+#endif
+	}
+#endif
 	if(argc < 2 + arg_offset) {
 #ifdef _WIN64
 	#ifdef HAS_IA32
@@ -4845,10 +4996,12 @@ int main(int argc, char *argv[], char *envp[])
 #endif
 		fprintf(stderr,
 			"Usage:\n\n"
-			"MSDOS [-b] [-c[(new exec file)] [-p[P]]] [-d] [-e] [-fN] [-i] [-m] [-n[L[,C]]]\n"
-			"      [-s[P1[,P2[,P3[,P4]]]]] [-sd] [-sc] [-pe|pd] [-pj] [-vm|vc] [-vX.XX]\n"
-			"      [-wX.XX] [-x] [-a] [-ld[(drivers)]] [-l] [-h] (command) [options]\n"
+			"MSDOS [-a] [-b] [-c[<fname>] [-p[<P>]]] [-d] [-e] [-ep] [-es<N>] [-f<N>] [-i]\n"
+			"      [-m] [-ms<N>] [-pe|pd [-pj]] [-s[<P1>[,<P2>[,<P3>[,<P4>]]]] [-sc] [-sd]]\n"
+			"      [-vm|vc] [-v<X.XX>] [-w<X.XX>] [-x] [-ld<driver>[;<driver>[;<driver>]]]\n"
+			"      [-dpmi[:<host>[,<opts>]]] [-n<L>[,<C>]] [-l] [-h] <command> [<options>]\n"
 			"\n"
+			"\t-a\tdisable ANSI.SYS\n"
 			"\t-b\tstay busy during keyboard polling\n"
 #ifdef _WIN64
 			"\t-c\tconvert command file to 64bit execution file\n"
@@ -4858,16 +5011,20 @@ int main(int argc, char *argv[], char *envp[])
 			"\t-p\trecord current code page when convert command file\n"
 			"\t-d\tpretend running under straight DOS, not Windows\n"
 			"\t-e\tuse a reduced environment block\n"
+			"\t-ep\tthe PATH is MSDOS_PATH alone, when MSDOS_PATH is set\n"
+			"\t-es\tuse the full environment in an N-byte block\n"
 			"\t-f\tset the limit on number of files process can open\n"
 			"\t-i\tignore invalid instructions\n"
 			"\t-m\trestrict free memory to 0x7FFF paragraphs\n"
-			"\t-n\tcreate a new buffer (25 lines, 80 columns by default)\n"
-			"\t-s\tenable serial I/O and set host's COM port numbers\n"
-			"\t-sd\tenable DTR/DSR flow control\n"
-			"\t-sc\tenable RTS/CTS flow control\n"
+#if defined(HAS_I286) || defined(HAS_I386)
+			"\t-ms\tset the memory size in MB (%d to %d, default %d)\n"
+#endif
 			"\t-pe\tenable ESC/P printer emulation\n"
 			"\t-pd\toutput print data to host's LPT1 port directly\n"
 			"\t-pj\tenable Shift JIS to JIS conversion of printer data forcely\n"
+			"\t-s\tenable serial I/O and set host's COM port numbers\n"
+			"\t-sc\tenable RTS/CTS flow control\n"
+			"\t-sd\tenable DTR/DSR flow control\n"
 			"\t-vm\tenable MDA only\n"
 			"\t-vc\tenable CGA text mode only\n"
 			"\t-v\tset the DOS version\n"
@@ -4879,10 +5036,16 @@ int main(int argc, char *argv[], char *envp[])
 #else
 			"\t-x\tenable LIM EMS\n"
 #endif
-			"\t-a\tdisable ANSI.SYS\n"
 			"\t-ld\tload device drivers\n"
+#if defined(HAS_I286) || defined(HAS_I386)
+			"\t-dpmi\tstart a DPMI host resident before the command\n"
+#endif
+			"\t-n\tcreate a new buffer (25 lines, 80 columns by default)\n"
 			"\t-l\tdraw box lines with ank characters\n"
 			"\t-h\tallow making cursor invisible\n"
+#if defined(HAS_I286) || defined(HAS_I386)
+			, MAX_MEM_MIN >> 20, MAX_MEM_LIMIT >> 20, MAX_MEM_DEFAULT >> 20
+#endif
 		);
 		
 		if(!started_from_console) {
@@ -5001,6 +5164,14 @@ int main(int argc, char *argv[], char *envp[])
 					if(hide_cursor) {
 						flags2 |= 0x10;
 					}
+#if defined(HAS_I286) || defined(HAS_I386)
+					if(load_dpmi_host) {
+						flags2 |= 0x20;
+					}
+#endif
+					if(msdos_path_only) {
+						flags2 |= 0x40;
+					}
 					fputc(flags, fo);
 					fputc(flags2, fo);
 					fputc((buf_width  >> 0) & 0xff, fo);
@@ -5015,11 +5186,27 @@ int main(int argc, char *argv[], char *envp[])
 					fputc((code_page >> 8) & 0xff, fo);
 					fputc(max_files, fo);
 					fputc((video_card_type & 0x0f) | ((printer_type & 0x07) << 4) | (enable_sjis2jis ? 0x80 : 0), fo);
+					fputc((MAX_MEM >> 20) & 0xff, fo);
+					fputc((env_size_option >> 0) & 0xff, fo);
+					fputc((env_size_option >> 8) & 0xff, fo);
 					
 					// store devices to load
 					int devices_len = (int)strlen(devices_to_load);
-					fputc((devices_len >>  0) & 0xff, fo);
-					fputc((devices_len >>  8) & 0xff, fo);
+					fputc((devices_len >> 0) & 0xff, fo);
+					fputc((devices_len >> 8) & 0xff, fo);
+					
+#if defined(HAS_I286) || defined(HAS_I386)
+					// store dpmi host
+					int dpmi_host_path_len = (int)strlen(dpmi_host_path);
+					int dpmi_host_opt_len  = (int)strlen(dpmi_host_opt);
+#else
+					int dpmi_host_path_len = 0;
+					int dpmi_host_opt_len  = 0;
+#endif
+					fputc((dpmi_host_path_len >> 0) & 0xff, fo);
+					fputc((dpmi_host_path_len >> 8) & 0xff, fo);
+					fputc((dpmi_host_opt_len  >> 0) & 0xff, fo);
+					fputc((dpmi_host_opt_len  >> 8) & 0xff, fo);
 					
 					// store command file info
 					MyGetFullPathNameA(argv[arg_offset + 1], MAX_PATH, full, &name);
@@ -5036,6 +5223,14 @@ int main(int argc, char *argv[], char *envp[])
 					if(devices_len) {
 						fwrite(devices_to_load, devices_len, 1, fo);
 					}
+#if defined(HAS_I286) || defined(HAS_I386)
+					if(dpmi_host_path_len) {
+						fwrite(dpmi_host_path, dpmi_host_path_len, 1, fo);
+					}
+					if(dpmi_host_opt_len) {
+						fwrite(dpmi_host_opt,  dpmi_host_opt_len,  1, fo);
+					}
+#endif
 					fwrite(name, name_len, 1, fo);
 					
 					// store command file
@@ -5187,8 +5382,23 @@ int main(int argc, char *argv[], char *envp[])
 #ifdef USE_DEBUGGER
 	debugger_init();
 #endif
+	if(env_size_option == 0) {
+		env_size = standard_env ? 2048 : 8192;
+		int argv_top = arg_offset + 1;
+		int argc_tmp = argc - argv_top;
+		if(argc_tmp > 1 && (_stricmp(msdos_file_name(argv[argv_top]), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(argv[argv_top]), "COMMAND") == 0)) {
+			for(int i = argv_top + 1; i < argc; i++) {
+				if(_strnicmp(argv[i], "/E:", 3) == 0) {
+					env_size = ((atoi(&argv[i][3]) + 15) >> 4) << 4;
+				}
+			}
+		}
+	} else {
+		env_size = env_size_option;
+	}
+	env_size = max(160, min(32768, env_size));
 	
-	if(msdos_init(argc - (arg_offset + 1), argv + (arg_offset + 1), envp, standard_env)) {
+	if(msdos_init(argc - (arg_offset + 1), argv + (arg_offset + 1), envp, standard_env, msdos_path_only)) {
 		retval = EXIT_FAILURE;
 	} else {
 #if defined(_MSC_VER) && (_MSC_VER >= 1400)
@@ -5204,10 +5414,16 @@ int main(int argc, char *argv[], char *envp[])
 		timeBeginPeriod(caps.wPeriodMin);
 		if(use_vram_thread) {
 			InitializeCriticalSection(&vram_crit_sect);
-			CloseHandle(CreateThread(NULL, 4096, vram_thread, NULL, 0, NULL));
+			HANDLE hThread = CreateThread(NULL, 4096, vram_thread, NULL, 0, NULL);
+			if(hThread != NULL) {
+				CloseHandle(hThread);
+			}
 		}
 #ifdef USE_DEBUGGER
-		CloseHandle(CreateThread(NULL, 0, debugger_thread, NULL, 0, NULL));
+		HANDLE hThread = CreateThread(NULL, 0, debugger_thread, NULL, 0, NULL);
+		if(hThread != NULL) {
+			CloseHandle(hThread);
+		}
 		// wait until telnet client starts and connects to me
 		if(_access(debugger_get_ttermpro_path(), 0) == 0 ||
 		   _access(debugger_get_ttermpro_x86_path(), 0) == 0 ||
@@ -6011,6 +6227,7 @@ process_t *msdos_process_info_create(UINT16 psp_seg, const char *path)
 		if(process_table[i].psp == 0 || process_table[i].psp == psp_seg) {
 			memset(&process_table[i], 0, sizeof(process_t));
 			process_table[i].psp = psp_seg;
+			process_table[i].own_psp = psp_seg;
 
 			my_strcpy_s(process_table[i].module_dir, sizeof(process_table[i].module_dir), msdos_short_full_dir(path));
 //#ifdef USE_DEBUGGER
@@ -6046,6 +6263,22 @@ process_t *msdos_process_info_get(UINT16 psp_seg, bool show_error = true)
 		}
 	}
 	if(show_error) {
+		// a PSP a DOS extender made for its program (DOSXNT: int 21h 50h,
+		// 55h) is no process of ours: it belongs to the process its parent
+		// PSPs lead to
+		UINT16 seg = psp_seg;
+		for(int depth = 0; depth < 8 && seg != 0 && ((UINT32)seg << 4) < MEMORY_END; depth++) {
+			UINT16 parent = ((psp_t *)(mem + ((UINT32)seg << 4)))->parent_psp;
+			if(parent == seg) {
+				break;
+			}
+			seg = parent;
+			for(int i = 0; i < MAX_PROCESS; i++) {
+				if(process_table[i].psp == seg) {
+					return(&process_table[i]);
+				}
+			}
+		}
 		fatalerror("invalid psp address\n");
 	}
 	return(NULL);
@@ -7544,6 +7777,26 @@ int msdos_error_class(UINT16 code)
 	default:
 		return 13; // Unknown
 	}
+}
+
+// A new DOS handle must fit the process's handle table: 20 entries (the
+// PSP's), or the count set with int 21h AH=67h.  Real DOS fails the call with
+// error 4 when it is full, and programs count their free handles that way:
+// Borland's run-time (TASM, TLINK) opens NUL until that fails, storing each
+// handle in a small array.  Device and write-mode opens were not limited, so
+// such a loop ran past its array (and the stack) once a parent process held
+// handles of its own, e.g. TASM or TLINK started by Micro-C's CC.
+int msdos_fd_limit(int fd)
+{
+	if(fd != -1) {
+		process_t *process = msdos_process_info_get(current_psp, false);
+		if(fd >= (process ? process->max_files : max_files)) {
+			_close(fd);
+			fd = -1;
+			_doserrno = ERROR_TOO_MANY_OPEN_FILES;
+		}
+	}
+	return(fd);
 }
 
 int msdos_open(const char *path, int oflag, UINT8 dos_mode = 0x40)
@@ -9510,7 +9763,7 @@ const char *msdos_comspec_path(int env_seg)
 	return(tmp);
 }
 
-bool msdos_search_command_file(const char *command, int env_seg, char *dest_path, bool first_process)
+bool msdos_search_command_file(const char *command, const char *env_path, char *dest_path, bool first_process)
 {
 	char path[MAX_PATH], token[MAX_PATH];
 	const char *sep = NULL;
@@ -9524,7 +9777,7 @@ bool msdos_search_command_file(const char *command, int env_seg, char *dest_path
 		my_strcpy_s(path, sizeof(path), command);
 		if(my_access(path, 0) != 0 && my_strchr(command, ':') == NULL && my_strchr(command, '\\') == NULL) {
 			// search path in parent environments
-			const char *env = msdos_env_get(env_seg, "PATH");
+			const char *env = env_path;
 			while(env != NULL && *env != '\0') {
 				if((sep = my_strchr(env, ';')) != NULL) {
 					int len = sep - env;
@@ -9552,7 +9805,7 @@ bool msdos_search_command_file(const char *command, int env_seg, char *dest_path
 				my_snprintf(path, sizeof(path), "%s.BAT", command);
 				if(my_access(path, 0) != 0 && my_strchr(command, ':') == NULL && my_strchr(command, '\\') == NULL) {
 					// search path in parent environments
-					const char *env = msdos_env_get(env_seg, "PATH");
+					const char *env = env_path;
 					while(env != NULL && *env != '\0') {
 						if((sep = my_strchr(env, ';')) != NULL) {
 							int len = sep - env;
@@ -9587,6 +9840,11 @@ bool msdos_search_command_file(const char *command, int env_seg, char *dest_path
 		return(true);
 	}
 	return(false);
+}
+
+bool msdos_search_command_file(const char *command, int env_seg, char *dest_path, bool first_process)
+{
+	return(msdos_search_command_file(command, msdos_env_get(env_seg, "PATH"), dest_path, first_process));
 }
 
 // error message
@@ -10512,7 +10770,7 @@ int win32_exec(const char *command, bool is_cui = true,
 	SetHandleInformation(hConIn, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
 	SetHandleInformation(hConOut, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
 	
-	char cmd_buf[ENV_SIZE];
+	char cmd_buf[2048];
 	my_strcpy_s(cmd_buf, sizeof(cmd_buf), command);
 	
 	DWORD exit_code = 1;
@@ -10528,10 +10786,10 @@ int win32_exec(const char *command, bool is_cui = true,
 		HANDLE handles[3];
 		DWORD handle_count = 0;
 		handles[handle_count++] = pi.hProcess;
-		if(hPipeOutR != INVALID_HANDLE_VALUE) {
+		if(hPipeOutR != NULL && hPipeOutR != INVALID_HANDLE_VALUE) {
 			handles[handle_count++] = hPipeOutR;
 		}
-		if(hPipeErrR != INVALID_HANDLE_VALUE) {
+		if(hPipeErrR != NULL && hPipeErrR != INVALID_HANDLE_VALUE) {
 			handles[handle_count++] = hPipeErrR;
 		}
 		bool done = false;
@@ -10543,7 +10801,7 @@ int win32_exec(const char *command, bool is_cui = true,
 			}
 			HANDLE pipes[2] = {hPipeOutR, hPipeErrR};
 			for(int pipe_idx = 0; pipe_idx < 2; pipe_idx++) {
-				if(pipes[pipe_idx] == INVALID_HANDLE_VALUE) {
+				if(pipes[pipe_idx] == NULL || pipes[pipe_idx] == INVALID_HANDLE_VALUE) {
 					continue;
 				}
 				while(1) {
@@ -10565,19 +10823,19 @@ int win32_exec(const char *command, bool is_cui = true,
 		CloseHandle(pi.hThread);
 		CloseHandle(pi.hProcess);
 	}
-	if(hIn != INVALID_HANDLE_VALUE) {
+	if(hIn != NULL && hIn != INVALID_HANDLE_VALUE) {
 		CloseHandle(hIn);
 	}
-	if(hOut != INVALID_HANDLE_VALUE) {
+	if(hOut != NULL && hOut != INVALID_HANDLE_VALUE) {
 		CloseHandle(hOut);
 	}
-	if(hErr != INVALID_HANDLE_VALUE) {
+	if(hErr != NULL && hErr != INVALID_HANDLE_VALUE) {
 		CloseHandle(hErr);
 	}
-	if(hPipeOutR != INVALID_HANDLE_VALUE) {
+	if(hPipeOutR != NULL && hPipeOutR != INVALID_HANDLE_VALUE) {
 		CloseHandle(hPipeOutR);
 	}
-	if(hPipeErrR != INVALID_HANDLE_VALUE) {
+	if(hPipeErrR != NULL && hPipeErrR != INVALID_HANDLE_VALUE) {
 		CloseHandle(hPipeErrR);
 	}
 	if(!restore_console_size) {
@@ -10969,8 +11227,10 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 	int paragraphs, free_paragraphs = msdos_mem_get_free(first_mcb);
 	UINT16 cs, ss, ip, sp;
 	int start_seg = 0;
+	bool is_exe = false;
 	
 	if(header->mz == 0x4d5a || header->mz == 0x5a4d) {
+		is_exe = true;
 		// memory allocation
 		int header_size = header->header_size * 16;
 		int load_size = (header->pages & 0x7ff) * 512 - header_size;
@@ -11020,7 +11280,11 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		cs = header->init_cs + start_seg;
 		ss = header->init_ss + start_seg;
 		ip = header->init_ip;
-		sp = header->init_sp - 2; // for symdeb
+		// DOS starts an EXE with SP = e_sp: programs such as HDPMI size their
+		// block from SS:SP, and with SP 2 bytes lower they kept a paragraph
+		// too few, so their stack overwrote the MCB after the shrunk block.
+		// Only AX=4B01h returns SP - 2, with AX at SS:SP (see below; symdeb).
+		sp = header->init_sp;
 	} else {
 		// memory allocation
 		if(free_paragraphs < 0x1000) {
@@ -11193,7 +11457,9 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 		CPU_LOAD_SREG(CPU_ES_INDEX, psp_seg);
 		CPU_LOAD_SREG(CPU_SS_INDEX, ss);
 		
-		*(UINT16 *)(mem + (ss << 4) + sp) = 0;
+		if(!is_exe) {
+			*(UINT16 *)(mem + (ss << 4) + sp) = 0;
+		}
 		CPU_JMP_FAR(cs, ip);
 		
 		char module_path[MAX_PATH];
@@ -11215,6 +11481,9 @@ int msdos_process_exec(const char *cmd, param_block_t *param, UINT8 al, bool fir
 #endif
 	} else if(al == 0x01) {
 		// copy ss:sp and cs:ip to param block
+		if(is_exe) {
+			sp -= 2;
+		}
 		param->sp = sp;
 		param->ss = ss;
 		param->ip = ip;
@@ -11258,22 +11527,29 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 	if(current_process == NULL) {
 		throw(0x1f); // general failure
 	}
+	// The process made a PSP of its own children current (int 21h AH=50h:
+	// its entry followed) and ends that one: as in DOS only that PSP ends,
+	// and the process goes on at the PSP's int 22h address.  Borland's DPMI
+	// host does this: TLINK 5.x makes DPMILOAD's resident PSP current, ends
+	// it with AH=4Ch, and then ends itself.
+	bool switched = (current_process->own_psp != 0 && current_process->own_psp != psp_seg && psp->parent_psp == current_process->own_psp);
 #ifdef ENABLE_DEBUG_OPEN_FILE
 	if(fp_debug_log != NULL) {
-		fprintf(fp_debug_log, "process_terminate\tretval=%d\t%s\n", ret, current_process->module_path);
+		fprintf(fp_debug_log, "process_terminate\tretval=%d\t%s%s\n", ret, current_process->module_path, switched ? "\t(switched psp)" : ""));
 	}
 #endif
-	int_10h_feh_called = current_process->parent_int_10h_feh_called;
-	int_10h_ffh_called = current_process->parent_int_10h_ffh_called;
-	if(current_process->called_by_int2eh) {
-		CPU_AX = ret;
+	if(!switched) {
+		int_10h_feh_called = current_process->parent_int_10h_feh_called;
+		int_10h_ffh_called = current_process->parent_int_10h_ffh_called;
+		if(current_process->called_by_int2eh) {
+			CPU_AX = ret;
+		}
+		CPU_LOAD_SREG(CPU_DS_INDEX, current_process->parent_ds);
+		CPU_LOAD_SREG(CPU_ES_INDEX, current_process->parent_es);
+		CPU_BP = current_process->parent_bp;
+		CPU_SI = current_process->parent_si;
+		CPU_DI = current_process->parent_di;
 	}
-	CPU_LOAD_SREG(CPU_DS_INDEX, current_process->parent_ds);
-	CPU_LOAD_SREG(CPU_ES_INDEX, current_process->parent_es);
-	CPU_BP = current_process->parent_bp;
-	CPU_SI = current_process->parent_si;
-	CPU_DI = current_process->parent_di;
-	
 	if(mem_free) {
 		int mcb_seg, umb_linked;
 		int prev_seg1 = -1, prev_seg2 = -1;
@@ -11313,7 +11589,13 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 	}
 	msdos_stdio_reopen();
 	
-	if(current_psp != psp->parent_psp) {
+#if defined(HAS_I286) || defined(HAS_I386)
+	bool dpmi_host_done = (dpmi_host_psp != 0 && psp_seg == dpmi_host_psp);
+#endif
+	
+	if(switched) {
+		current_process->psp = current_process->own_psp;
+	} else if(current_psp != psp->parent_psp) {
 		memset(current_process, 0, sizeof(process_t));
 	}
 	current_psp = psp->parent_psp;
@@ -11337,6 +11619,11 @@ void msdos_process_terminate(int psp_seg, int ret, int mem_free)
 		}
 		MySetConsoleTitleA(module_path);
 	}
+#if defined(HAS_I286) || defined(HAS_I386)
+	if(dpmi_host_done) {
+		msdos_start_dpmi_command(ret);
+	}
+#endif
 }
 
 // drive
@@ -13879,7 +14166,7 @@ inline void pcbios_int_14h_1bh()
 		}
 		LeaveCriticalSection(&sio_mt[ch].csSendData);
 		
-		UINT8 info[19];
+		UINT8 info[19] = {0};
 		*(UINT16 *)(info + 0x00) = 19;
 		*(UINT8  *)(info + 0x02) = 5;
 		*(UINT8  *)(info + 0x03) = 0;
@@ -13893,8 +14180,9 @@ inline void pcbios_int_14h_1bh()
 		*(UINT8  *)(info + 0x11) = mem[0x484] + 1;
 		*(UINT8  *)(info + 0x12) = baud_code;
 		
-		CPU_AX = min(CPU_CX, 19);
-		memcpy(mem + CPU_ES_BASE + CPU_DI, info, CPU_AX);
+		DWORD length = min(CPU_CX, sizeof(info));
+		CPU_AX = length;
+		memcpy(mem + CPU_ES_BASE + CPU_DI, info, length);
 	}
 }
 
@@ -16914,14 +17202,14 @@ inline void msdos_int_21h_3ch()
 	int lpt_port = 0;
 	
 	if(msdos_is_device_path(path)) {
-		fd = msdos_open_device(path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port);
+		fd = msdos_fd_limit(msdos_open_device(path, _O_WRONLY | _O_BINARY, &sio_port, &lpt_port));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_3ch\tfd=%d\tw\t%s\n", fd, path);
 		}
 #endif
 	} else {
-		fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, 0x00);
+		fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, 0x00));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_3ch\tfd=%d\trw\t%s\n", fd, path);
@@ -16952,9 +17240,9 @@ inline void msdos_int_21h_3dh()
 	
 	if(mode < 0x03) {
 		if(msdos_is_device_path(path)) {
-			fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
+			fd = msdos_fd_limit(msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port));
 		} else {
-			fd = msdos_open(path, file_mode[mode].mode, CPU_AL);
+			fd = msdos_fd_limit(msdos_open(path, file_mode[mode].mode, CPU_AL));
 		}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
@@ -18086,7 +18374,7 @@ inline void msdos_int_21h_45h()
 	int fd = msdos_psp_get_file_table(CPU_BX, current_psp);
 	
 	if(fd < process->max_files && file_handler[fd].valid) {
-		int dup_fd = _dup(fd);
+		int dup_fd = msdos_fd_limit(_dup(fd));
 		if(dup_fd != -1) {
 			CPU_AX = dup_fd;
 			msdos_file_handler_dup(dup_fd, fd, current_psp);
@@ -18733,7 +19021,7 @@ inline void msdos_int_21h_5bh()
 		CPU_AX = 0x50;
 		CPU_SET_C_FLAG(1);
 	} else {
-		int fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_EXCL, 0x00);
+		int fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_EXCL, 0x00));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 		if(fp_debug_log != NULL) {
 			fprintf(fp_debug_log, "int21h_5bh\tfd=%d\trw\t%s\n", fd, path);
@@ -19314,16 +19602,14 @@ UINT16 get_extended_country_info(UINT8 func)
 	switch(func) {
 	case 0x01:
 		if(CPU_CX >= 5) {
-			UINT8 data[1 + 2 + 2 + 2 + sizeof(country_info_t)];
-			if(CPU_CX > sizeof(data)) {		// cx = actual transfer size
-				CPU_CX = sizeof(data);
-			}
-			memset(data, 0, sizeof(data));
+			UINT8 data[1 + 2 + 2 + 2 + sizeof(country_info_t)] = {0};
+			DWORD length = min(CPU_CX, sizeof(data));
+			CPU_CX = length; // cx = actual transfer size
 			data[0] = 0x01;
 			*(UINT16 *)(data + 1) = CPU_CX - 3;
 			*(UINT16 *)(data + 3) = get_country_info((country_info_t*)(data + 7));
 			*(UINT16 *)(data + 5) = active_code_page;
-			memcpy(mem + CPU_ES_BASE + CPU_DI, data, CPU_CX);
+			memcpy(mem + CPU_ES_BASE + CPU_DI, data, length);
 //			CPU_AX = active_code_page;
 		} else {
 			return(0x08); // insufficient memory
@@ -19576,9 +19862,9 @@ inline void msdos_int_21h_6ch(int lfn)
 				int lpt_port = 0;
 				
 				if(msdos_is_device_path(path)) {
-					fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
+					fd = msdos_fd_limit(msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port));
 				} else {
-					fd = msdos_open(path, file_mode[mode].mode, CPU_BL);
+					fd = msdos_fd_limit(msdos_open(path, file_mode[mode].mode, CPU_BL));
 				}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
@@ -19606,9 +19892,9 @@ inline void msdos_int_21h_6ch(int lfn)
 				int lpt_port = 0;
 				
 				if(msdos_is_device_path(path)) {
-					fd = msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port);
+					fd = msdos_fd_limit(msdos_open_device(path, file_mode[mode].mode, &sio_port, &lpt_port));
 				} else {
-					fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL);
+					fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL));
 				}
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
@@ -19645,7 +19931,7 @@ inline void msdos_int_21h_6ch(int lfn)
 		} else {
 			// file not exists
 			if(CPU_DL & 0x10) {
-				int fd = msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL);
+				int fd = msdos_fd_limit(msdos_open(path, _O_RDWR | _O_BINARY | _O_CREAT | _O_TRUNC, CPU_BL));
 #ifdef ENABLE_DEBUG_OPEN_FILE
 				if(fp_debug_log != NULL) {
 					fprintf(fp_debug_log, "int21h_6ch\tfd=%d\t%s\t%s\n", fd, file_mode[mode].str, path);
@@ -23214,6 +23500,46 @@ inline void msdos_int_67h_70h()
 	}
 }
 
+#if defined(SUPPORT_VCPI)
+// The physical address of a linear address under the page tables at cr3
+// (two levels, 4 KB pages or 4 MB pages with PSE); false when it is not
+// present or not in the emulated memory.  A VCPI client hands over the
+// linear base of its GDT in its own address space: HDPMI keeps it at
+// FF80xxxxh, which only its page tables map.
+static bool msdos_vcpi_linear_to_physical(UINT32 cr3, UINT32 linear, UINT32 size, UINT32 *physical)
+{
+	UINT32 addr = linear;
+	if(cr3 != 0) {
+		UINT32 pde_addr = (cr3 & 0xfffff000) + ((linear >> 22) << 2);
+		if(pde_addr > MAX_MEM - 4) {
+			return(false);
+		}
+		UINT32 pde = *(UINT32 *)(mem + pde_addr);
+		if(!(pde & 0x01)) {
+			return(false);
+		}
+		if(pde & 0x80) {
+			addr = (pde & 0xffc00000) | (linear & 0x003fffff);
+		} else {
+			UINT32 pte_addr = (pde & 0xfffff000) + (((linear >> 12) & 0x3ff) << 2);
+			if(pte_addr > MAX_MEM - 4) {
+				return(false);
+			}
+			UINT32 pte = *(UINT32 *)(mem + pte_addr);
+			if(!(pte & 0x01)) {
+				return(false);
+			}
+			addr = (pte & 0xfffff000) | (linear & 0x00000fff);
+		}
+	}
+	if(addr > MAX_MEM - size) {
+		return(false);
+	}
+	*physical = addr;
+	return(true);
+}
+#endif
+
 inline void msdos_int_67h_deh()
 {
 #if defined(SUPPORT_VCPI)
@@ -23339,7 +23665,12 @@ inline void msdos_int_67h_deh()
 			CPU_SET_CR0(new_cr0);
 			CPU_SET_CR3(new_cr3);
 
-			*(UINT8 *)(mem + new_gdt_base + (new_tr & 0xfff8) + 5) &= 0xfd;
+			// clear the busy bit of the TSS descriptor, which is in the
+			// client's linear address space (its new cr3), not at mem + base
+			UINT32 tss_desc;
+			if(msdos_vcpi_linear_to_physical(new_cr3, new_gdt_base + (new_tr & 0xfff8) + 5, 1, &tss_desc)) {
+				*(UINT8 *)(mem + tss_desc) &= 0xfd;
+			}
 
 			// Load tables and initialize segment registers
 			CPU_GDTR_LIMIT = new_gdt_limit;
@@ -25350,7 +25681,72 @@ void msdos_syscall(unsigned num)
 
 // init
 
-int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
+#if defined(HAS_I286) || defined(HAS_I386)
+void msdos_start_dpmi_host(const char *command, param_block_t *param)
+{
+	char host[MAX_PATH], tail[128];
+
+	// keep the command and its param block (at WORK_TOP) until the host is resident
+	my_strcpy_s(dpmi_command, sizeof(dpmi_command), command);
+	memcpy(dpmi_command_param, mem + WORK_TOP, sizeof(dpmi_command_param));
+
+	if(dpmi_host_path[0] != '\0') {
+		my_strcpy_s(host, sizeof(host), dpmi_host_path);
+	} else {
+		// HDPMI32.EXE next to msdos.exe, else in the PATH
+		char path[MAX_PATH], *slash;
+		GetModuleFileNameA(NULL, path, MAX_PATH);
+		if((slash = my_strrchr(path, '\\')) != NULL) {
+			strcpy(slash + 1, "HDPMI32.EXE");
+		}
+		my_strcpy_s(host, sizeof(host), (slash != NULL && my_access(path, 0) == 0) ? path : "HDPMI32.EXE");
+	}
+	if(dpmi_host_opt[0] != '\0') {
+		my_strcpy_s(tail, sizeof(tail), dpmi_host_opt);
+	} else {
+		// the switch that keeps the host resident after its first client
+		const char *name = msdos_file_name(host);
+		if(_strnicmp(name, "HDPMI", 5) == 0) {
+			my_strcpy_s(tail, sizeof(tail), " -r");
+		} else if(_strnicmp(name, "CWSDPMI", 7) == 0) {
+			my_strcpy_s(tail, sizeof(tail), " -p");
+		} else {
+			tail[0] = '\0';
+		}
+	}
+	cmd_line_t *cmd_line = (cmd_line_t *)(mem + WORK_TOP + 56);
+	cmd_line->len = (UINT8)strlen(tail);
+	memcpy(cmd_line->cmd, tail, cmd_line->len);
+	cmd_line->cmd[cmd_line->len] = 0x0d;
+	msdos_init_fcb_in_psp((fcb_t *)(mem + WORK_TOP + 24), NULL);
+	msdos_init_fcb_in_psp((fcb_t *)(mem + WORK_TOP + 40), NULL);
+
+	try {
+		if(msdos_process_exec(host, param, 0, true)) {
+			fatalerror("DPMI host '%s' not found\n", host);
+		}
+	} catch(...) {
+		fatalerror("failed to start DPMI host '%s' because of unexpected exeption\n", host);
+	}
+	dpmi_host_psp = current_psp;
+}
+
+void msdos_start_dpmi_command(int ret)
+{
+	// the DPMI host has terminated: the command it was started for starts now
+	dpmi_host_psp = 0;
+	if((ret >> 8) != 3) {
+		fprintf(stderr, "warning: the DPMI host did not stay resident (exit code %d)\n", ret & 0xff);
+	}
+	memcpy(mem + WORK_TOP, dpmi_command_param, sizeof(dpmi_command_param));
+	param_block_t *param = (param_block_t *)(mem + WORK_TOP);
+	if(msdos_process_exec(dpmi_command, param, 0, true)) {
+		fatalerror("'%s' not found\n", dpmi_command);
+	}
+}
+#endif
+
+int msdos_init(int argc, char *argv[], char *envp[], int standard_env, int msdos_path_only)
 {
 	// NOTE: global variables will be automatically initialized to zero in usual C++
 	// so I comment-out some memset(), but don't remove them to clarify the intention of initialization
@@ -25585,34 +25981,32 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	// environment
 	int env_seg = seg + 1;
 	int ofs = 0;
-	char *env_append = (char *)(file_buffer + ofs), append_added = 0;
+#if 0
+	char env_append[ENV_SIZE];
+	char env_msdos_path[ENV_SIZE];
+	char env_path[ENV_SIZE];
+	wchar_t wc_path[ENV_SIZE];
+#else
+	char *env_append = (char *)(file_buffer + ofs);
 	ofs += ENV_SIZE;
-	char comspec_added = 0;
-	char lastdrive_added = 0;
 	char *env_msdos_path = (char *)(file_buffer + ofs);
 	ofs += ENV_SIZE;
 	char *env_path = (char *)(file_buffer + ofs), path_added = 0;
 	ofs += ENV_SIZE;
-	char prompt_added = 0;
-	char env_temp[MAX_PATH], temp_added = 0, tmp_added = 0;
-	char tz_added = 0;
-	const char *path, *short_path;
 	wchar_t *wc_path = (wchar_t *)(file_buffer + ofs);
 	ofs += sizeof(wchar_t) * ENV_SIZE;
 	assert(ofs <= sizeof(file_buffer));
 	ofs = 0;
+#endif
+	char append_added = 0;
+	char comspec_added = 0;
+	char lastdrive_added = 0;
+	char prompt_added = 0;
+	char env_temp[MAX_PATH], temp_added = 0, tmp_added = 0;
+	char tz_added = 0;
+	const char *path, *short_path;
 	
-	env_size = standard_env ? 2048 : 8192;
-	
-	if(argc > 1 && (_stricmp(msdos_file_name(argv[0]), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(argv[0]), "COMMAND") == 0)) {
-		for(int i = 1; i < argc; i++) {
-			if(_strnicmp(argv[i], "/E:", 3) == 0) {
-				env_size = ((atoi(&argv[i][3]) + 15) >> 4) << 4;
-				env_size = max(160, min(32768, env_size));
-			}
-		}
-	}
-	env_append[0] = env_msdos_path[0] = env_path[0] = env_temp[0] = '\0';
+	env_append[0] = env_msdos_path[0] = env_path[0] = '\0';
 	
 	if(GetEnvironmentVariableW(L"MSDOS_APPEND", wc_path, ENV_SIZE) != 0)  {
 		if((short_path = msdos_get_multiple_short_path(wc_path)) != NULL && short_path[0] != '\0') {
@@ -25633,7 +26027,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 			my_strcpy_s(env_path, ENV_SIZE, short_path);
 		}
 	}
-	if(GetEnvironmentVariableW(L"PATH", wc_path, ENV_SIZE) != 0)  {
+	if(!(msdos_path_only && env_path[0] != '\0') && GetEnvironmentVariableW(L"PATH", wc_path, ENV_SIZE) != 0)  {
 		if((short_path = msdos_get_multiple_short_path(wc_path)) != NULL && short_path[0] != '\0') {
 			if(env_path[0] != '\0') {
 				my_strcat_s(env_path, ENV_SIZE, ";");
@@ -25642,7 +26036,23 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 		}
 	}
 	
-	if((path = msdos_search_command_com(argv[0], env_path)) != NULL) {
+	char *command_com = "COMMAND.COM", *opt_c = "/C";
+	int argc_tmp = 0;
+	char *argv_tmp[64] = {0};
+	
+	if(msdos_search_command_file(argv[0], env_path, env_temp, true)) {
+		if(check_file_extension(env_temp, ".BAT")) {
+			argv_tmp[0] = command_com;
+			argv_tmp[1] = opt_c;
+			argc_tmp = 2;
+		}
+	}
+	for(int i = 0; i < argc && argc_tmp < 64; i++, argc_tmp++) {
+		argv_tmp[argc_tmp] = argv[i];
+	}
+	env_temp[0] = '\0';
+	
+	if((path = msdos_search_command_com(argv_tmp[0], env_path)) != NULL) {
 		if((short_path = msdos_short_path(path)) != NULL && short_path[0] != '\0') {
 			my_strcpy_s(comspec_path, sizeof(comspec_path), short_path);
 			my_strcpy_s(env_temp, sizeof(env_temp), comspec_path);
@@ -25653,7 +26063,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 			my_strcpy_s(comspec_path, sizeof(comspec_path), short_path);
 		}
 	}
-	if(_stricmp(msdos_file_name(argv[0]), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(argv[0]), "COMMAND") == 0) {
+	if(_stricmp(msdos_file_name(argv_tmp[0]), "COMMAND.COM") == 0 || _stricmp(msdos_file_name(argv_tmp[0]), "COMMAND") == 0) {
 		if(env_temp[0]) {
 			my_strcpy_s(comspec_path, sizeof(comspec_path), env_temp);
 		}
@@ -25664,7 +26074,7 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 				int length = _tell(fd);
 				char *buffer = (char *)malloc(length);
 				_lseek(fd, 0, SEEK_SET);
-				_read(fd, buffer, length);
+				length = _read(fd, buffer, length);
 				_close(fd);
 				const char *buffer_end = buffer + length;
 				for(int p = 0; p < length; p++) {
@@ -26084,8 +26494,18 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 		seg += (ofs >> 4);
 	}
 	
-	// PSP
-	msdos_mcb_create(seg++, 'M', PSP_SYSTEM, PSP_SIZE >> 4);
+	// PSP of the root shell: as in DOS, its memory block belongs to it (not
+	// to DOS, owner 0008h), so a shell such as 4DOS that the player starts
+	// finds a shell below it and does not take itself for the root shell,
+	// which may not exit ("Attempt to exit from root shell")
+	char prog_name[9], *dot;
+	my_strcpy_s(prog_name, sizeof(prog_name), msdos_file_name(argv_tmp[0]));
+	if((dot = my_strchr(prog_name, '.')) != NULL) {
+		*dot = '\0';
+	}
+	my_strupr(prog_name);
+	msdos_mcb_create(seg, 'M', seg + 1, PSP_SIZE >> 4, prog_name);
+	seg++;
 	current_psp = seg;
 	psp_t *psp = msdos_psp_create(seg, seg + (PSP_SIZE >> 4), -1, env_seg);
 	psp->parent_psp = current_psp;
@@ -26351,26 +26771,26 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	
 	for(int i = 0, tmp_ofs = 24; i < 2; i++, tmp_ofs += 16) {
 		fcb_t *fcb = (fcb_t *)(mem + WORK_TOP + tmp_ofs);
-		if(i + 1 < argc) {
-			msdos_init_fcb_in_psp(fcb, argv[i + 1]);
+		if(i + 1 < argc_tmp) {
+			msdos_init_fcb_in_psp(fcb, argv_tmp[i + 1]);
 		} else {
 			msdos_init_fcb_in_psp(fcb, NULL);
 		}
 	}
 	
 	cmd_line_t *cmd_line = (cmd_line_t *)(mem + WORK_TOP + 56);
-	if(argc > 1) {
-		if(my_strchr(argv[1], ' ')) {
-			my_snprintf(cmd_line->cmd, sizeof(cmd_line->cmd), " \"%s\"", argv[1]);
+	if(argc_tmp > 1) {
+		if(my_strchr(argv_tmp[1], ' ')) {
+			my_snprintf(cmd_line->cmd, sizeof(cmd_line->cmd), " \"%s\"", argv_tmp[1]);
 		} else {
-			my_snprintf(cmd_line->cmd, sizeof(cmd_line->cmd), " %s", argv[1]);
+			my_snprintf(cmd_line->cmd, sizeof(cmd_line->cmd), " %s", argv_tmp[1]);
 		}
-		for(int i = 2; i < argc; i++) {
+		for(int i = 2; i < argc_tmp; i++) {
 			char tmp[128];
-			if(my_strchr(argv[i], ' ')) {
-				my_snprintf(tmp, sizeof(tmp), "%s \"%s\"", cmd_line->cmd, argv[i]);
+			if(my_strchr(argv_tmp[i], ' ')) {
+				my_snprintf(tmp, sizeof(tmp), "%s \"%s\"", cmd_line->cmd, argv_tmp[i]);
 			} else {
-				my_snprintf(tmp, sizeof(tmp), "%s %s", cmd_line->cmd, argv[i]);
+				my_snprintf(tmp, sizeof(tmp), "%s %s", cmd_line->cmd, argv_tmp[i]);
 			}
 			my_strcpy_s(cmd_line->cmd, sizeof(cmd_line->cmd), tmp);
 		}
@@ -26425,14 +26845,23 @@ int msdos_init(int argc, char *argv[], char *envp[], int standard_env)
 	// load device drivers specified with -ld
 	load_devices(devices_to_load, env_seg);
 	
+#if defined(HAS_I286) || defined(HAS_I386)
+	// -dpmi: start the DPMI host; the command starts when it is resident
+	if(load_dpmi_host) {
+		msdos_start_dpmi_host(argv_tmp[0], param);
+		retval = 0;
+		return(0);
+	}
+#endif
+	
 	// execute command
 	try {
-		if(msdos_process_exec(argv[0], param, 0, true)) {
-			fatalerror("'%s' not found\n", argv[0]);
+		if(msdos_process_exec(argv_tmp[0], param, 0, true)) {
+			fatalerror("'%s' not found\n", argv_tmp[0]);
 		}
 	} catch(...) {
 		// we should not reach here :-(
-		fatalerror("failed to start '%s' because of unexpected exeption\n", argv[0]);
+		fatalerror("failed to start '%s' because of unexpected exeption\n", argv_tmp[0]);
 	}
 	retval = 0;
 	return(0);
@@ -29695,7 +30124,7 @@ void xms_req(UINT8 func)
 }
 #endif
 
-static char line_input[ENV_SIZE];
+static char line_input[2048];
 
 DWORD WINAPI msdos_line_input_thread(LPVOID)
 {
@@ -29929,6 +30358,9 @@ void msdos_format_prompt(UINT16 env_seg, char *dst, size_t dst_size)
 
 char *msdos_split_pipe(char *str)
 {
+	if(str == NULL) {
+		return NULL;
+	}
 	char *start = str;
 	while(*start == ' ' || *start == '\t' || *start == '|') {
 		start++;
@@ -30229,7 +30661,7 @@ void cmd_req_1()
 			pipe_out_file[0] = '\0';
 		}
 		if(pipe_remain[0] != '\0') {
-			char cur_stage_cmd[ENV_SIZE];
+			char cur_stage_cmd[2048];
 			my_strcpy_s(cur_stage_cmd, sizeof(cur_stage_cmd), pipe_remain);
 			char *next = msdos_split_pipe(cur_stage_cmd);
 			if(next != NULL) {
@@ -30272,7 +30704,7 @@ void cmd_req_1()
 				suppress = for_ctx.suppress;
 				
 				if(bat_sp >= 0 && bat_echo && !suppress) {
-					char prompt_str[MAX_PATH], prompt[ENV_SIZE];
+					char prompt_str[MAX_PATH], prompt[MAX_PATH];
 					msdos_format_prompt(psp->env_seg, prompt_str, sizeof(prompt_str));
 					my_snprintf(prompt, sizeof(prompt), "\r\n%s%s\r\n", prompt_str, line_input);
 					for(const char *ptr = prompt; *ptr != '\0'; ptr++) {
@@ -30309,7 +30741,7 @@ void cmd_req_1()
 					continue;
 				}
 				// extract %0-%9, %VAR%, %%
-				char exp[ENV_SIZE] = {0};
+				char exp[2048] = {0};
 				int exp_idx = 0;
 				for(idx = 0; ptr[idx] != '\0' && exp_idx < sizeof(exp) - 1; idx++) {
 					if(ptr[idx] == '%') {
@@ -30353,7 +30785,7 @@ void cmd_req_1()
 				my_strcpy_s(line_input, sizeof(line_input), exp);
 			}
 			if(bat_echo && !suppress) {
-				char prompt_str[MAX_PATH], prompt[ENV_SIZE];
+				char prompt_str[MAX_PATH], prompt[MAX_PATH];
 				msdos_format_prompt(psp->env_seg, prompt_str, sizeof(prompt_str));
 				my_snprintf(prompt, sizeof(prompt), "\r\n%s%s\r\n", prompt_str, line_input);
 				for(const char* ptr = prompt; *ptr != '\0'; ptr++) {
@@ -30669,7 +31101,7 @@ PARSE_AND_EXEC:
 				CREATE_PIPE_TEMP(pipe_out_file, temp_created);
 				if(temp_created) {
 					my_strcpy_s(pipe_remain, sizeof(pipe_remain), next);
-					char temp[ENV_SIZE];
+					char temp[2048];
 					my_snprintf(temp, sizeof(temp), "%s > %s", cmd, pipe_out_file);
 					my_strcpy_s(line_input, sizeof(line_input), temp);
 					cmd = line_input;
@@ -30952,7 +31384,7 @@ PARSE_AND_EXEC:
 						}
 					}
 					if(is_win32_pe) {
-						char win32_cmd[ENV_SIZE];
+						char win32_cmd[2048];
 						if(args[0] != '\0') {
 							my_snprintf(win32_cmd, sizeof(win32_cmd), "\"%s\" %s", path, args);
 						} else {

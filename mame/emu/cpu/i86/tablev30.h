@@ -146,7 +146,7 @@ static void (*const PREFIXV30(_instruction)[256])() =
 		PREFIX86(_mov_wsreg),         /* 0x8c */
 		PREFIX86(_lea),               /* 0x8d */
 		PREFIXV30(_mov_sregw),        /* 0x8e */
-		PREFIX86(_popw),              /* 0x8f */
+		PREFIXV30(_popw),             /* 0x8f */
 		PREFIX86(_nop),               /* 0x90 */
 		PREFIX86(_xchg_axcx),         /* 0x91 */
 		PREFIX86(_xchg_axdx),         /* 0x92 */

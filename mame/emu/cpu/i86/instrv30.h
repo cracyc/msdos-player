@@ -1,6 +1,7 @@
 static void PREFIXV30(_0fpre)();
 static void PREFIXV30(_repnc)();
 static void PREFIXV30(_repc)();
+static void PREFIXV30(_popw)();
 static void PREFIXV30(_aam)();
 static void PREFIXV30(_aad)();
 static void PREFIXV30(_setalc)();

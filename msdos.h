@@ -332,19 +332,25 @@ drive_param_t drive_params[26] = {0};
 
 #if defined(HAS_I386)
 	#define ADDR_MASK 0xffffffff
-	#define MAX_MEM 0x2000000	/* 32MB */
+	#define MAX_MEM_DEFAULT 0x2000000	/* 32MB */
+	#define MAX_MEM_LIMIT 0x4000000		/* 64MB */
 #elif defined(HAS_I286)
 	#define ADDR_MASK 0xffffff
-	#define MAX_MEM 0x1000000	/* 16MB */
+	#define MAX_MEM_DEFAULT 0x1000000	/* 16MB */
+	#define MAX_MEM_LIMIT 0x1000000		/* 16MB */
 #else
 	#define ADDR_MASK 0xfffff
-	#define MAX_MEM 0x100000	/* 1MB */
+	#define MAX_MEM_DEFAULT 0x100000	/* 1MB */
+	#define MAX_MEM_LIMIT 0x100000		/* 1MB */
 #endif
+#define MAX_MEM_MIN 0x200000			/* 2MB */
+
+UINT32 MAX_MEM = MAX_MEM_DEFAULT;
 
 #if defined(_MSC_VER) && (_MSC_VER > 1200)
 __declspec(align(4096))
 #endif
-UINT8 mem[MAX_MEM + 16]
+UINT8 mem[MAX_MEM_LIMIT + 16]
 #ifdef __GNUC__
 __attribute__ ((aligned(4096)))
 #endif
@@ -1332,6 +1338,7 @@ static const struct {
 
 typedef struct {
 	UINT16 psp;
+	UINT16 own_psp;	// the PSP it was created with (psp follows int 21h AH=50h)
 	char module_dir[MAX_PATH];
 //#ifdef USE_DEBUGGER
 	char module_path[MAX_PATH];
@@ -1403,7 +1410,7 @@ DWORD err_table_seg[4] = {0x0001, 0x0001, 0x0001, 0x0001};
 DWORD err_table_ofs[4] = {0x0000, 0x0000, 0x0000, 0x0000};
 
 void msdos_syscall(unsigned num);
-int msdos_init(int argc, char *argv[], char *envp[], int standard_env);
+int msdos_init(int argc, char *argv[], char *envp[], int standard_env, int msdos_path_only);
 void msdos_finish();
 
 // console

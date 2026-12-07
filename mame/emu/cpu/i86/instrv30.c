@@ -1111,6 +1111,19 @@ static void PREFIXV30(_repc)()		/* Opcode 0x65 */
 	PREFIXV30(repc)(1);
 }
 
+static void PREFIXV30(_popw)()    /* Opcode 0x8f */
+{
+	unsigned ModRM = FETCH;
+	WORD tmp;
+	tmp = ReadWord(m_base[SS] + m_regs.w[SP]);
+	if(ModRM >= 0xc0) {
+		// http://www.textfiles.com/hamradio/v20_bug.txt
+	} else {
+		PutRMWord(ModRM,tmp);
+	}
+	m_regs.w[SP] += 2;
+}
+
 static void PREFIXV30(_aam)()    /* Opcode 0xd4 */
 {
 	unsigned mult = FETCH;
