@@ -28147,12 +28147,12 @@ BOOL MyGetDefaultPrinter(LPTSTR pszBuffer, LPDWORD pcchBuffer)
 			FreeLibrary(hLibrary);
 		}
 	} else {
-		_TXCHAR szDevices[1024];
+		TCHAR szDevices[1024];
 		DWORD dwLen = GetProfileString(_T("windows"), _T("device"), _T(""), szDevices, array_length(szDevices));
 		if(dwLen == 0) {
 			SetLastError(ERROR_FILE_NOT_FOUND);
 		} else {
-			LPTSTR pComma = _tcschr(szDevices, _T(','));
+			LPTSTR pComma = _tcschr((_TXCHAR *)szDevices, _T(','));
 			if(pComma != NULL) {
 				*pComma = _T('\0');
 			}
